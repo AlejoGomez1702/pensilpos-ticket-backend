@@ -4,6 +4,7 @@ const { sendToPrinter } = require('../helpers/printer.helper');
 const { buildTicket } = require('../helpers/ticket-builder.helper');
 const { buildKitchenTicket } = require('../helpers/kitchen-ticket-builder.helper');
 const { clearPrintQueue } = require('../helpers/printer-queue.helper');
+const { buildOpenCashDrawer } = require('../helpers/cash-drawer.helper');
 
 // Semáforo simple para evitar impresiones concurrentes
 let printLock = Promise.resolve();
@@ -107,7 +108,48 @@ const printKitchenTicket = async( req = request, res = response ) => {
     }
 }
 
+/**
+ * Abre el cajón de dinero conectado a la impresora (pulso ESC/POS, sin imprimir nada).
+ * Pasa por la misma cola que los tickets para no mezclar bytes con una impresión en curso.
+ * @param {import('express').Request} req
+ * @param {import('express').Response} res
+ */
+const openCashDrawer = async( req, res ) => {
+
+    const { printer } = req.ticket;
+
+    try {
+        const data = buildOpenCashDrawer();
+
+        await withPrintLock(async () => {
+            const receiptPrinter = new SystemReceiptPrinter({ name: printer.name });
+
+            await sendToPrinter(receiptPrinter, data);
+
+            clearPrintQueue(printer.name).catch(err =>
+                console.warn('Error limpiando cola:', err.message)
+            );
+        });
+
+        return res.json({
+            ok: true,
+            msg: 'Cajón de dinero abierto',
+            printer: printer.name
+        });
+
+    } catch (error) {
+        console.error('✗ Error al abrir el cajón de dinero:', error);
+
+        return res.status(500).json({
+            ok: false,
+            msg: 'No fue posible abrir el cajón de dinero',
+            error: error.message
+        });
+    }
+}
+
 module.exports = {
     printTicket,
-    printKitchenTicket
+    printKitchenTicket,
+    openCashDrawer
 };

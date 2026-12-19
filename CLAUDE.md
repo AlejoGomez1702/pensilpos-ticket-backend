@@ -23,7 +23,7 @@ No hay linter ni formateador configurados (ni ESLint ni Prettier): respeta el es
 ## Qué hace y quién lo llama
 
 - Lo llama `pensilpos-frontend` (`dashboard/sales/services/thermal-printer.service.ts`, `environment.API_TICKET_URL` = `http://localhost:3000/api`) **solo** para los establecimientos con `ticket_print_method: 'LOCAL_SERVICE'` (lo configura el super admin). El resto imprime con el diálogo del navegador.
-- `POST /api/printer/print-ticket` — ticket de venta. `POST /api/printer/print-kitchen-ticket` — comanda de cocina, **obsoleta** (`@deprecated`): el frontend ya no la imprime; se conserva hasta decidir si se retoma o se elimina. No la amplíes.
+- `POST /api/printer/print-ticket` — ticket de venta. `POST /api/printer/open-drawer` — abre el cajón de dinero (solo el pulso ESC/POS, por la misma cola) y sin cuerpo. El frontend lo llama tras cobrar una venta con efectivo si el negocio tiene activo `open_cash_drawer` (Mi negocio). `POST /api/printer/print-kitchen-ticket` — comanda de cocina, **obsoleta** (`@deprecated`): el frontend ya no la imprime; se conserva hasta decidir si se retoma o se elimina. No la amplíes.
 - **El contrato lo comparte con el frontend:** los nombres de los campos (`establishment_*`, `waiter_name`, `sale_data.products[].product_name/count/sale_price/total_item_value/product_note/sale_unit`, `sale_data.total`, `sale_data.delivery_cost`, `sale_data.billiard_sale.*`, `sale_data.client.name`) no se cambian aquí sin cambiar `thermal-printer.service.ts` en el mismo cambio. Errores de validación: 400 `{ ok: false, message, errors }`; fallos de impresora: 500/503 con `msg` en español, que el frontend muestra.
 
 ## Arquitectura (capas, sin hexagonal)

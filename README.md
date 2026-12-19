@@ -30,6 +30,10 @@ La impresora debe estar instalada en el sistema operativo con el nombre indicado
 
 Para soportar un nuevo tamaño de papel, agregar un perfil en `src/config/paper-sizes.js` y seleccionarlo con `PAPER_SIZE`.
 
+### Cajón de dinero
+
+El cajón monedero se conecta a la impresora térmica con su cable RJ11; no hay nada que configurar en este servicio. Se activa en la web, en **Mi negocio → Abrir cajón al cobrar con efectivo**: con eso, al cobrar una venta que incluye efectivo la web llama a `POST /api/printer/open-drawer` y la impresora manda el pulso al cajón. Una impresora sin cajón ignora el pulso.
+
 ## 🔧 Desarrollo
 
 ```bash
@@ -79,6 +83,7 @@ Resultados en http://localhost:10000/dashboard?id=pensilpos-ticket-backend
 ## 📡 API Endpoints
 
 - `POST /api/printer/print-ticket` - Imprimir ticket de venta
+- `POST /api/printer/open-drawer` - Abrir el cajón de dinero (pulso ESC/POS, no imprime nada). Sin cuerpo. Responde `{ ok: true, msg, printer }`; los fallos de impresora, 500 con `msg` en español
 - `POST /api/printer/print-kitchen-ticket` - Imprimir comanda de cocina (**obsoleto**: el frontend ya no la imprime; se conserva hasta decidir si se retoma o se elimina)
 
 El frontend solo llama a este servicio para los establecimientos con `ticket_print_method: LOCAL_SERVICE` (lo configura el super administrador desde el super-dashboard). El resto imprime con el diálogo del navegador.

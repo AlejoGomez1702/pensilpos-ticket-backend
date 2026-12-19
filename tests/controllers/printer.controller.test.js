@@ -3,6 +3,7 @@ jest.mock('../../src/helpers/printer.helper', () => ({ sendToPrinter: jest.fn() 
 jest.mock('../../src/helpers/ticket-builder.helper', () => ({ buildTicket: jest.fn() }));
 jest.mock('../../src/helpers/kitchen-ticket-builder.helper', () => ({ buildKitchenTicket: jest.fn() }));
 jest.mock('../../src/helpers/printer-queue.helper', () => ({ clearPrintQueue: jest.fn() }));
+jest.mock('../../src/helpers/cash-drawer.helper', () => ({ buildOpenCashDrawer: jest.fn() }));
 
 const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
 const { sendToPrinter } = require('../../src/helpers/printer.helper');
@@ -107,5 +108,77 @@ describe.each([
 
         expect(sendToPrinter).not.toHaveBeenCalled();
         expect(res.status).toHaveBeenCalledWith(500);
+    });
+});
+
+describe('openCashDrawer', () => {
+    const { buildOpenCashDrawer } = require('../../src/helpers/cash-drawer.helper');
+    const { openCashDrawer } = require('../../src/controllers/printer.controller');
+    const data = new Uint8Array([0x1b, 0x70]);
+    const req = () => ({ ticket: { printer: { name: 'Pensilpos' } } });
+
+    beforeEach(() => {
+        jest.spyOn(console, 'log').mockImplementation(() => {});
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        buildOpenCashDrawer.mockReturnValue(data);
+        sendToPrinter.mockResolvedValue({ success: true });
+        clearPrintQueue.mockResolvedValue({ success: true });
+    });
+
+    it('envía el pulso del cajón a la impresora configurada', async () => {
+        const res = createRes();
+
+        await openCashDrawer(req(), res);
+
+        expect(SystemReceiptPrinter).toHaveBeenCalledWith({ name: 'Pensilpos' });
+        expect(sendToPrinter).toHaveBeenCalledWith(expect.any(SystemReceiptPrinter), data);
+        expect(clearPrintQueue).toHaveBeenCalledWith('Pensilpos');
+        expect(res.json).toHaveBeenCalledWith({
+            ok: true, msg: 'Cajón de dinero abierto', printer: 'Pensilpos',
+        });
+    });
+
+    it('responde bien aunque falle la limpieza de la cola en segundo plano', async () => {
+        clearPrintQueue.mockRejectedValue(new Error('Sin permisos'));
+        const res = createRes();
+
+        await openCashDrawer(req(), res);
+        await new Promise(setImmediate);
+
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: true, msg: 'Cajón de dinero abierto' }));
+        expect(console.warn).toHaveBeenCalledWith('Error limpiando cola:', 'Sin permisos');
+    });
+
+    it('responde 500 con un mensaje en español si la impresora falla', async () => {
+        sendToPrinter.mockRejectedValue(new Error('Error de impresora: Sin papel'));
+        const res = createRes();
+
+        await openCashDrawer(req(), res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({
+            ok: false, msg: 'No fue posible abrir el cajón de dinero', error: 'Error de impresora: Sin papel',
+        }));
+    });
+
+    it('espera su turno en la cola: no se cruza con un ticket que se está imprimiendo', async () => {
+        buildTicket.mockReturnValue(new Uint8Array([1]));
+        let finishTicket;
+        sendToPrinter.mockImplementationOnce(() => new Promise((resolve) => {
+            finishTicket = resolve;
+        }));
+
+        const ticket = printTicket(req(), createRes());
+        const drawer = openCashDrawer(req(), createRes());
+        await new Promise(setImmediate);
+
+        expect(sendToPrinter).toHaveBeenCalledTimes(1);
+
+        finishTicket({ success: true });
+        await Promise.all([ticket, drawer]);
+
+        expect(sendToPrinter).toHaveBeenCalledTimes(2);
+        expect(sendToPrinter).toHaveBeenLastCalledWith(expect.any(SystemReceiptPrinter), data);
     });
 });

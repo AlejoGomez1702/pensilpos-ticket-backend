@@ -3,7 +3,7 @@ const { check } = require('express-validator');
 const { validatePrinter } = require('../middlewares/validate-printer');
 const { validateFields } = require('../middlewares/validate-fields');
 const { validateTicketData } = require('../middlewares/validate-ticket-data');
-const { printTicket, printKitchenTicket } = require('../controllers/printer.controller');
+const { printTicket, printKitchenTicket, openCashDrawer } = require('../controllers/printer.controller');
 const { validateKitchenTicketData } = require('../middlewares/validate-kitchen-ticket-data');
 const { hasProductsOrBilliardSale } = require('../helpers/sale-validation.helper');
 
@@ -29,6 +29,12 @@ router.post('/print-ticket', [
   validateFields,
   validateTicketData
 ], printTicket);
+
+// Abre el cajón de dinero conectado a la impresora. Quién lo pide y cuándo lo decide el frontend
+// (ajuste "Abrir cajón al cobrar con efectivo" del negocio).
+router.post('/open-drawer', [
+  validatePrinter
+], openCashDrawer);
 
 /**
  * @deprecated La comanda de cocina está en desuso: el frontend ya no la imprime en ningún flujo.
