@@ -59,6 +59,28 @@ describe('POST /api/printer/print-ticket', () => {
         expect(text).toContain('TOTAL: $38.500');
     });
 
+    // Spec `sales-server-time` de pensilpos-frontend (SC-402)
+    it('CA-05: imprime la hora de la venta en hora de Colombia, no la del PC', async () => {
+        const body = validSale();
+        body.sale_data.created_at = '2026-03-16T02:30:00.000Z';
+
+        const res = await request(app).post('/api/printer/print-ticket').send(body);
+
+        expect(res.status).toBe(200);
+        expect(toText(FakeReceiptPrinter.jobs[0].data)).toMatch(/15\/03\/2026 - 0?9:30/);
+    });
+
+    it('CA-06: una hora de venta inválida no impide imprimir', async () => {
+        const body = validSale();
+        body.sale_data.created_at = 'ayer';
+
+        const res = await request(app).post('/api/printer/print-ticket').send(body);
+
+        expect(res.status).toBe(200);
+        expect(FakeReceiptPrinter.jobs).toHaveLength(1);
+        expect(toText(FakeReceiptPrinter.jobs[0].data)).toMatch(/\d{2}\/\d{2}\/\d{4} - \d{1,2}:\d{2}/);
+    });
+
     it('imprime una venta de solo tiempo de billar', async () => {
         const body = validSale();
         body.sale_data = {

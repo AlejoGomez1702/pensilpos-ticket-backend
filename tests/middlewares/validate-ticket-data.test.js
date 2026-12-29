@@ -95,3 +95,44 @@ describe('validateTicketData: productos por peso (SPEC-051)', () => {
         expect(req.ticket.metadata.totalArticles).toBe(3);
     });
 });
+
+// Spec `sales-server-time` de pensilpos-frontend (SC-402)
+describe('validateTicketData: fecha y hora del ticket (SC-402)', () => {
+    // 28/12/2026, 8:05 a. m. en Colombia
+    const PC_NOW = new Date('2026-12-28T13:05:00.000Z');
+
+    const metadataOf = (saleData) => {
+        const req = createReq({ establishment_name: 'El Sultan', waiter_name: 'Luis', sale_data: { products: [], total: 0, ...saleData } });
+        validateTicketData(req, {}, jest.fn());
+        return req.ticket.metadata;
+    };
+
+    beforeEach(() => {
+        jest.useFakeTimers({ now: PC_NOW });
+    });
+
+    afterEach(() => {
+        jest.useRealTimers();
+    });
+
+    it('CA-05: usa la hora de la venta en hora de Colombia, no la del PC', () => {
+        // En UTC ya es 16 de marzo; en Colombia sigue siendo el 15.
+        const { date, time } = metadataOf({ created_at: '2026-03-16T02:30:00.000Z' });
+
+        expect(date).toBe('15/03/2026');
+        expect(time).toMatch(/^0?9:30\sp\.\sm\.$/);
+    });
+
+    it.each([
+        ['no llega', undefined],
+        ['llega null', null],
+        ['llega vacía', ''],
+        ['no es una fecha', 'ayer'],
+        ['no es un texto', 0],
+    ])('CA-06: si la hora de la venta %s, usa la del PC', (_, createdAt) => {
+        const { date, time } = metadataOf({ created_at: createdAt });
+
+        expect(date).toBe('28/12/2026');
+        expect(time).toMatch(/^0?8:05\sa\.\sm\.$/);
+    });
+});

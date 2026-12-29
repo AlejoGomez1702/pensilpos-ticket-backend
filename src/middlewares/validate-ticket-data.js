@@ -1,4 +1,15 @@
 
+const TIME_ZONE = 'America/Bogota';
+
+/**
+ * El momento que muestra el ticket: la hora de la venta (`sale_data.created_at`, SC-402). Si no
+ * llega o no es una fecha válida, la del PC: la impresión no se rechaza por eso.
+ */
+const ticketMoment = (createdAt) => {
+    const saleTime = typeof createdAt === 'string' ? new Date(createdAt) : null;
+    return saleTime && !Number.isNaN(saleTime.getTime()) ? saleTime : new Date();
+};
+
 const validateTicketData = ( req, res, next ) => {
     
     const {
@@ -21,9 +32,9 @@ const validateTicketData = ( req, res, next ) => {
     };
 
     // [2] Metadatos del ticket (fecha, hora, usuario, observaciones)
-    const now = new Date();
-    const date = now.toLocaleDateString('es-CO', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    const time = now.toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit', hour12: true });
+    const moment = ticketMoment(sale_data.created_at);
+    const date = moment.toLocaleDateString('es-CO', { timeZone: TIME_ZONE, day: '2-digit', month: '2-digit', year: 'numeric' });
+    const time = moment.toLocaleTimeString('es-CO', { timeZone: TIME_ZONE, hour: '2-digit', minute: '2-digit', hour12: true });
     
     // [3] Productos de la venta (opcional, puede ser una venta de solo tiempo)
     const products = sale_data.products || [];

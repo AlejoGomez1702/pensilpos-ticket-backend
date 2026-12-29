@@ -82,7 +82,7 @@ Resultados en http://localhost:10000/dashboard?id=pensilpos-ticket-backend
 
 ## 📡 API Endpoints
 
-- `POST /api/printer/print-ticket` - Imprimir ticket de venta
+- `POST /api/printer/print-ticket` - Imprimir ticket de venta. La fecha y la hora del ticket son las de la venta (`sale_data.created_at`, ISO 8601 con zona), en hora de Colombia, también al reimprimir; si no llega o no es válida, se usa la hora del PC
 - `POST /api/printer/open-drawer` - Abrir el cajón de dinero (pulso ESC/POS, no imprime nada). Sin cuerpo. Responde `{ ok: true, msg, printer }`; los fallos de impresora, 500 con `msg` en español
 - `POST /api/printer/print-kitchen-ticket` - Imprimir comanda de cocina (**obsoleto**: el frontend ya no la imprime; se conserva hasta decidir si se retoma o se elimina)
 
