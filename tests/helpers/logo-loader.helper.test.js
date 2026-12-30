@@ -1,12 +1,12 @@
 const { createCanvas } = require('canvas');
 const { loadLogo, clearLogoCache, LOGO_MAX_WIDTH, LOGO_MAX_HEIGHT } = require('../../src/helpers/logo-loader.helper');
 
-/** Un PNG de prueba con el tamaño pedido (fondo transparente y un cuadro negro). */
-const pngOf = (width, height) => {
+/** Un PNG de prueba con el tamaño pedido, lleno de negro (o con un margen transparente). */
+const pngOf = (width, height, { margin = 0 } = {}) => {
     const canvas = createCanvas(width, height);
     const context = canvas.getContext('2d');
     context.fillStyle = '#000000';
-    context.fillRect(0, 0, width / 2, height / 2);
+    context.fillRect(margin, margin, width - margin * 2, height - margin * 2);
     return canvas.toBuffer('image/png');
 };
 
@@ -40,17 +40,51 @@ describe('logo-loader.helper', () => {
         expect(logo.height).toBeLessThanOrEqual(LOGO_MAX_HEIGHT);
         expect(logo.width % 8).toBe(0);
         expect(logo.height % 8).toBe(0);
-        expect(logo.width).toBe(256);
-        expect(logo.height).toBe(128);
+        expect(logo.width).toBe(384);
+        expect(logo.height).toBe(192);
+    });
+
+    it('recorta el margen vacío del logo, para que no gaste papel ni quede lejos del resto', async () => {
+        global.fetch.mockResolvedValue(respondWith(pngOf(120, 120, { margin: 20 })));
+
+        const logo = await loadLogo(URL);
+
+        expect(logo.width).toBe(80);
+        expect(logo.height).toBe(80);
+        const [r, g, b] = logo.getContext('2d').getImageData(0, 0, 1, 1).data;
+        expect([r, g, b]).toEqual([0, 0, 0]);
     });
 
     it('pinta el fondo transparente de blanco, para que la impresora no lo imprima negro', async () => {
-        global.fetch.mockResolvedValue(respondWith(pngOf(80, 80)));
+        const canvas = createCanvas(80, 80);
+        const context = canvas.getContext('2d');
+        context.fillStyle = '#000000';
+        context.fillRect(0, 0, 80, 8);
+        context.fillRect(0, 72, 80, 8);
+        global.fetch.mockResolvedValue(respondWith(canvas.toBuffer('image/png')));
 
         const logo = await loadLogo(URL);
-        const [r, g, b] = logo.getContext('2d').getImageData(logo.width - 2, logo.height - 2, 1, 1).data;
+        const [r, g, b] = logo.getContext('2d').getImageData(40, 40, 1, 1).data;
 
         expect([r, g, b]).toEqual([255, 255, 255]);
+    });
+
+    it('un logo cuadrado sale de 224 puntos de lado (unos 28 mm)', async () => {
+        global.fetch.mockResolvedValue(respondWith(pngOf(800, 800)));
+
+        const logo = await loadLogo(URL);
+
+        expect(logo.width).toBe(224);
+        expect(logo.height).toBe(224);
+    });
+
+    it('un logo en blanco no se recorta a nada: queda de su tamaño', async () => {
+        global.fetch.mockResolvedValue(respondWith(createCanvas(64, 40).toBuffer('image/png')));
+
+        const logo = await loadLogo(URL);
+
+        expect(logo.width).toBe(64);
+        expect(logo.height).toBe(40);
     });
 
     it('no agranda un logo pequeño', async () => {

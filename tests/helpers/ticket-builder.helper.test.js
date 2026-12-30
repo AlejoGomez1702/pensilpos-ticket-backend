@@ -2,17 +2,24 @@ const ReceiptPrinterEncoder = require('@point-of-sale/receipt-printer-encoder');
 const { createCanvas } = require('canvas');
 const {
     buildTicket,
+    buildEstablishmentSection,
     buildProductsSection,
     buildLogoSection,
-    saleBand,
-    AD_URL,
+    PENSILPOS_URL,
 } = require('../../src/helpers/ticket-builder.helper');
+const art = require('../../src/helpers/ticket-art.helper');
 const config = require('../../src/config/config');
 
 // Los textos ASCII viajan tal cual dentro de los bytes ESC/POS.
 const toText = (data) => Buffer.from(data).toString('latin1');
 const GS = 0x1d;
 const ESC = 0x1b;
+
+/** Cuántas imágenes (ESC * 33, una por cada banda de 24 puntos) lleva el ticket. */
+const imageCommands = (data) => {
+    const bytes = Array.from(data);
+    return bytes.filter((byte, i) => byte === ESC && bytes[i + 1] === 0x2a && bytes[i + 2] === 0x21).length;
+};
 
 /** ¿Aparece esta secuencia de bytes dentro de los datos? */
 const containsBytes = (data, sequence) => {
@@ -21,7 +28,7 @@ const containsBytes = (data, sequence) => {
 };
 
 const createTicketData = (overrides = {}) => ({
-    establishment: { name: 'El Sultan', nit: '123-4', phone: '3001234567', email: null, address: 'Cali', logoUrl: null },
+    establishment: { name: 'El Sultan', nit: '123-4', phone: '3001234567', email: null, address: 'Cali', logoUrl: null, storeUrl: null },
     metadata: { date: '07/10/2026', time: '10:30 a. m.', waiter: 'Luis', clientName: null, totalArticles: 2 },
     products: [{ name: 'Perro Ranchero', quantity: 2, unitPrice: 15000, total: 30000, note: null }],
     billiard: null,
@@ -47,11 +54,46 @@ describe('ticket-builder.helper (diseño B)', () => {
             expect(text).toContain('caja@sultan.com');
         });
 
-        it('no imprime imagen cuando el negocio no tiene logo', () => {
-            const data = buildTicket(createTicketData());
+        it('sin logo imprime el nombre del negocio en texto', () => {
+            const logoSpy = jest.spyOn(ReceiptPrinterEncoder.prototype, 'image');
 
-            // ESC * 33: comando de imagen (modo columnas, el que usa el encoder por defecto)
-            expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(false);
+            const text = toText(buildTicket(createTicketData()));
+
+            expect(text).toContain('El Sultan');
+            // Las imágenes del ticket sin logo son solo las franjas y los QR, nunca un logo.
+            expect(logoSpy.mock.calls.every(([, , , algorithm]) => algorithm !== 'atkinson')).toBe(true);
+        });
+
+        it('con logo no repite el nombre en texto: el logo ya lo dice', () => {
+            const text = toText(buildTicket(createTicketData({ logo: createCanvas(64, 32) })));
+
+            expect(text).not.toContain('El Sultan');
+            expect(text).toContain('NIT: 123-4');
+        });
+
+        it('por defecto el encabezado lleva el nombre del negocio', () => {
+            const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns });
+            const lineSpy = jest.spyOn(encoder, 'line');
+
+            buildEstablishmentSection(encoder, createTicketData().establishment);
+
+            expect(lineSpy).toHaveBeenCalledWith('El Sultan');
+        });
+
+        it('no deja una línea en blanco entre el logo y los datos del negocio', () => {
+            const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns, createCanvas });
+            const newlineSpy = jest.spyOn(encoder, 'newline');
+
+            buildLogoSection(encoder, createCanvas(64, 32));
+
+            expect(newlineSpy).not.toHaveBeenCalled();
+        });
+
+        it('el logo no suma papel arriba: antes de él va un solo salto de línea, como sin logo', () => {
+            const withLogo = Buffer.from(buildTicket(createTicketData({ logo: createCanvas(64, 32) })));
+            const firstImage = withLogo.indexOf(Buffer.from([ESC, 0x2a, 0x21]));
+
+            expect([...withLogo.subarray(0, firstImage)].filter((byte) => byte === 0x0a)).toHaveLength(1);
         });
 
         it('imprime el logo centrado arriba cuando viene en los datos', () => {
@@ -72,16 +114,14 @@ describe('ticket-builder.helper (diseño B)', () => {
     });
 
     describe('detalle de la venta', () => {
-        it('separa el detalle con una franja negra (texto invertido) de todo el ancho', () => {
+        it('separa el detalle con una franja negra sólida dibujada, de todo el ancho del papel', () => {
+            const bandSpy = jest.spyOn(art, 'drawBand');
+
             const data = buildTicket(createTicketData());
 
-            expect(containsBytes(data, [GS, 0x42, 0x01])).toBe(true);
-            expect(toText(data)).toContain('DETALLE DE LA VENTA');
-        });
-
-        it('rellena la franja hasta el ancho del papel para que el negro ocupe toda la línea', () => {
-            expect(saleBand('TOTAL', 10)).toHaveLength(10);
-            expect(saleBand('HOLA', 10)).toBe('   HOLA   ');
+            expect(bandSpy).toHaveBeenCalledWith('DETALLE DE LA VENTA', { width: config.printer.paper.dots });
+            // Ya no usa el texto invertido de la impresora (GS B), que salía con textura.
+            expect(containsBytes(data, [GS, 0x42, 0x01])).toBe(false);
         });
 
         it('muestra fecha, hora, quién atendió y el cliente si lo hay', () => {
@@ -124,6 +164,15 @@ describe('ticket-builder.helper (diseño B)', () => {
             expect(text).toMatch(/Pag. con: Efectivo \+ Nequi/);
         });
 
+        it('omite quién atendió y la cuenta de productos cuando no vienen', () => {
+            const text = toText(buildTicket(createTicketData({
+                metadata: { date: '07/10/2026', time: '10:30 a. m.', waiter: null, clientName: null, totalArticles: 0 },
+            })));
+
+            expect(text).not.toMatch(/Atendi/);
+            expect(text).not.toContain('Productos');
+        });
+
         it('no muestra "Pagó con" cuando la venta no trae medio de pago (fiada)', () => {
             const text = toText(buildTicket(createTicketData({ paymentMethods: [] })));
 
@@ -153,10 +202,12 @@ describe('ticket-builder.helper (diseño B)', () => {
             expect(text).toContain('Mesa: Mesa 3');
         });
 
-        it('imprime el total grande dentro de la franja negra', () => {
-            const text = toText(buildTicket(createTicketData()));
+        it('imprime el total grande dentro de una franja negra sólida dibujada', () => {
+            const totalSpy = jest.spyOn(art, 'drawTotalBand');
 
-            expect(text).toMatch(/TOTAL\s+\$30\.000/);
+            buildTicket(createTicketData());
+
+            expect(totalSpy).toHaveBeenCalledWith('$30.000', { width: config.printer.paper.dots });
         });
     });
 
@@ -180,18 +231,42 @@ describe('ticket-builder.helper (diseño B)', () => {
             expect(containsBytes(data, [GS, 0x6b])).toBe(false);
         });
 
-        it('cierra con el aviso de Pensil.Pos, la firma de Pensil.Devs y un QR a pensildevs.com', () => {
-            const data = buildTicket(createTicketData());
-            const text = toText(data);
+        it('cierra con dos QR lado a lado: la tienda del negocio y Pensil.Pos', () => {
+            const panelSpy = jest.spyOn(art, 'drawQrPanel');
+            const establishment = { ...createTicketData().establishment, storeUrl: 'https://tequilazo.pensilpos.com' };
 
-            expect(text).toContain('Pensil.Pos');
-            expect(text).toContain('Hecho por Pensil.Devs');
-            expect(text).toContain('pensildevs.com');
-            expect(text).not.toContain('Pensil Devs');
-            // GS ( k: comando de código QR, con la dirección dentro
-            expect(containsBytes(data, [GS, 0x28, 0x6b])).toBe(true);
-            expect(text).toContain(AD_URL);
-            expect(AD_URL).toBe('https://pensildevs.com');
+            const text = toText(buildTicket(createTicketData({ establishment })));
+
+            expect(panelSpy).toHaveBeenCalledWith(
+                [
+                    { url: 'https://tequilazo.pensilpos.com', caption: ['Conoce nuestros', 'productos'] },
+                    { url: PENSILPOS_URL, caption: ['Hecho con', 'Pensil.Pos'] },
+                ],
+                { width: config.printer.paper.dots }
+            );
+            expect(PENSILPOS_URL).toBe('https://pensilpos.com');
+            // Ya no lleva el recuadro grande «¿Tienes un negocio?…»
+            expect(text).not.toMatch(/Tienes un negocio/);
+        });
+
+        it('sin tienda en línea deja solo el QR de Pensil.Pos', () => {
+            const panelSpy = jest.spyOn(art, 'drawQrPanel');
+
+            buildTicket(createTicketData());
+
+            expect(panelSpy).toHaveBeenCalledWith(
+                [{ url: PENSILPOS_URL, caption: ['Hecho con', 'Pensil.Pos'] }],
+                { width: config.printer.paper.dots }
+            );
+        });
+
+        it('las franjas y los QR se imprimen como imágenes de todo el ancho', () => {
+            const imageSpy = jest.spyOn(ReceiptPrinterEncoder.prototype, 'image');
+
+            buildTicket(createTicketData());
+
+            const widths = imageSpy.mock.calls.map(([, width]) => width);
+            expect(widths).toEqual([576, 576, 576]);
         });
 
         it('corta el papel al final', () => {

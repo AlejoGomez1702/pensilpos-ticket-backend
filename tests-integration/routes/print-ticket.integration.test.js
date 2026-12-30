@@ -56,7 +56,7 @@ describe('POST /api/printer/print-ticket', () => {
         expect(text).toContain('El Sultan');
         expect(text).toContain('Perro Ranchero');
         expect(text).toContain('> sin cebolla');
-        expect(text).toMatch(/TOTAL\s+\$38\.500/);
+        expect(text).toContain('Sandwich De Pollo');
     });
 
     it('imprime una venta de solo tiempo de billar', async () => {
@@ -184,21 +184,31 @@ describe('POST /api/printer/print-ticket: diseño B', () => {
         ...overrides,
     });
 
-    it('imprime el logo del negocio, el código de barras de la venta, con qué pagó y el aviso con QR', async () => {
+    it('con logo imprime el logo sin repetir el nombre, el código de barras, con qué pagó y los QR', async () => {
         const res = await request(app)
             .post('/api/printer/print-ticket')
-            .send(saleWithDesignB({ establishment_logo: `${baseUrl}/logo.png` }));
+            .send(saleWithDesignB({
+                establishment_logo: `${baseUrl}/logo.png`,
+                establishment_store_url: 'https://elsultan.pensilpos.com',
+            }));
 
         expect(res.status).toBe(200);
         const data = FakeReceiptPrinter.jobs[0].data;
         const text = toText(data);
         expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(true);
+        expect(text).not.toContain('El Sultan');
+        expect(text).toContain('NIT: 123.456.789-0');
         expect(containsBytes(data, [GS, 0x6b])).toBe(true);
         expect(text).toContain('Venta 6A1F3C9E2B');
         expect(text).toMatch(/Pag. con: Efectivo/);
-        expect(text).toContain('DETALLE DE LA VENTA');
-        expect(text).toContain('Hecho por Pensil.Devs');
-        expect(text).toContain('https://pensildevs.com');
+        expect(text).not.toMatch(/Tienes un negocio/);
+    });
+
+    it('sin logo imprime el nombre del negocio en texto', async () => {
+        const res = await request(app).post('/api/printer/print-ticket').send(saleWithDesignB());
+
+        expect(res.status).toBe(200);
+        expect(toText(FakeReceiptPrinter.jobs[0].data)).toContain('El Sultan');
     });
 
     it('descarga el logo una sola vez aunque se impriman varias ventas', async () => {
@@ -217,9 +227,8 @@ describe('POST /api/printer/print-ticket: diseño B', () => {
             .send(saleWithDesignB({ establishment_logo: `${baseUrl}/no-existe.png` }));
 
         expect(res.status).toBe(200);
-        const data = FakeReceiptPrinter.jobs[0].data;
-        expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(false);
-        expect(toText(data)).toContain('El Sultan');
+        // Sin logo, el nombre vuelve en texto.
+        expect(toText(FakeReceiptPrinter.jobs[0].data)).toContain('El Sultan');
     });
 
     it('no intenta leer archivos del equipo aunque la dirección del logo lo pida', async () => {
@@ -228,6 +237,6 @@ describe('POST /api/printer/print-ticket: diseño B', () => {
             .send(saleWithDesignB({ establishment_logo: '/etc/passwd' }));
 
         expect(res.status).toBe(200);
-        expect(containsBytes(FakeReceiptPrinter.jobs[0].data, [ESC, 0x2a, 0x21])).toBe(false);
+        expect(toText(FakeReceiptPrinter.jobs[0].data)).toContain('El Sultan');
     });
 });

@@ -24,7 +24,7 @@ No hay linter ni formateador configurados (ni ESLint ni Prettier): respeta el es
 
 - Lo llama `pensilpos-frontend` (`dashboard/sales/services/thermal-printer.service.ts`, `environment.API_TICKET_URL` = `http://localhost:3000/api`) **solo** para los establecimientos con `ticket_print_method: 'LOCAL_SERVICE'` (lo configura el super admin). El resto imprime con el diálogo del navegador.
 - `POST /api/printer/print-ticket` — ticket de venta. `POST /api/printer/open-drawer` — abre el cajón de dinero (solo el pulso ESC/POS, por la misma cola) y sin cuerpo. El frontend lo llama tras cobrar una venta con efectivo si el negocio tiene activo `open_cash_drawer` (Mi negocio). `POST /api/printer/print-kitchen-ticket` — comanda de cocina, **obsoleta** (`@deprecated`): el frontend ya no la imprime; se conserva hasta decidir si se retoma o se elimina. No la amplíes.
-- **El contrato lo comparte con el frontend:** los nombres de los campos (`establishment_*` —incluido `establishment_logo`, la dirección del logo—, `waiter_name`, `sale_data.products[].product_name/count/sale_price/total_item_value/product_note/sale_unit`, `sale_data.total`, `sale_data.delivery_cost`, `sale_data.billiard_sale.*`, `sale_data.client.name`, `sale_data.id`/`_id` para el código de barras, `sale_data.payment_methods[].method/amount`) no se cambian aquí sin cambiar `thermal-printer.service.ts` en el mismo cambio. Errores de validación: 400 `{ ok: false, message, errors }`; fallos de impresora: 500/503 con `msg` en español, que el frontend muestra.
+- **El contrato lo comparte con el frontend:** los nombres de los campos (`establishment_*` —incluido `establishment_logo`, la dirección del logo—, `waiter_name`, `sale_data.products[].product_name/count/sale_price/total_item_value/product_note/sale_unit`, `sale_data.total`, `sale_data.delivery_cost`, `sale_data.billiard_sale.*`, `sale_data.client.name`, `sale_data.id`/`_id` para el código de barras, `sale_data.payment_methods[].method/amount`, `establishment_store_url` para el QR de la tienda) no se cambian aquí sin cambiar `thermal-printer.service.ts` en el mismo cambio. Errores de validación: 400 `{ ok: false, message, errors }`; fallos de impresora: 500/503 con `msg` en español, que el frontend muestra.
 
 ## Arquitectura (capas, sin hexagonal)
 
@@ -37,7 +37,8 @@ src/
 │                          → validate-ticket-data / validate-kitchen-ticket-data (mapean el body a req.ticket en camelCase)
 ├── controllers/           printer.controller.js: arma el ticket y lo imprime en cola (withPrintLock)
 └── helpers/               ticket-builder / kitchen-ticket-builder (ESC/POS con @point-of-sale/receipt-printer-encoder + canvas),
-                           logo-loader (descarga el logo del negocio, lo ajusta a la impresora y lo guarda en memoria),
+                           logo-loader (descarga el logo del negocio, recorta su margen vacío, lo ajusta a la impresora y lo guarda en memoria),
+                           ticket-art (dibuja las franjas negras y los QR como imágenes, con canvas y qrcode),
                            printer.helper (envía y espera 'printed' con timeout de 2 s), printer-queue.helper (limpia la cola de Windows),
                            sale-validation.helper
 ```
@@ -50,7 +51,7 @@ Reglas que no se deben romper:
 - **El papel se define en `config/paper-sizes.js`:** cada perfil declara `columns` (fuente A) y los anchos de `lineTable` (detalle y monto de cada línea del ticket), que deben sumar `columns` (`getPaperSize` lo valida). Un tamaño nuevo = un perfil + `PAPER_SIZE`.
 - Textos del ticket y mensajes de error en **español** (`es-CO` para fechas y montos).
 - **El logo nunca frena una venta.** `logo-loader` solo acepta direcciones http(s) (no lee archivos del PC), espera hasta 3 s y, si falla, el ticket sale sin logo. Se carga antes de entrar a la cola de impresión.
-- **Diseño del ticket (diseño B, 2026-12-30):** logo, datos del negocio, franja negra «DETALLE DE LA VENTA», cada producto en dos líneas, resumen (productos, domicilio, «Pagó con»), total en franja negra, gracias, código de barras Code128 con los últimos 10 caracteres del id de la venta, y aviso de Pensil.Pos en recuadro con QR a pensildevs.com. La marca se escribe `Pensil.Devs`.
+- **Diseño del ticket (diseño B, ajustado el 2026-12-30 tras imprimirlo en Fonda Tequilazo):** logo (si hay logo, no se imprime el nombre en texto), datos del negocio, franja negra «DETALLE DE LA VENTA», cada producto en dos líneas, resumen (productos, domicilio, «Pagó con»), total en franja negra, gracias, código de barras Code128 con los últimos 10 caracteres del id de la venta y dos QR lado a lado: «Conoce nuestros productos» a la tienda en línea (`establishment_store_url`, solo si está encendida) y «Hecho con Pensil.Pos» a pensilpos.com. Las franjas y los QR son **imágenes** (`ticket-art.helper`, ancho `dots` del perfil de papel): el texto invertido de la impresora salía con textura y no llegaba a todo el ancho, y dos QR no caben lado a lado con comandos de texto.
 
 ## Tests (misma estructura que `pensilpos-backend`)
 

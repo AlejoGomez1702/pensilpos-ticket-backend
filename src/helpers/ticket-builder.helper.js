@@ -1,9 +1,10 @@
 const ReceiptPrinterEncoder = require('@point-of-sale/receipt-printer-encoder');
 const { createCanvas } = require('canvas');
 const config = require('../config/config');
+const art = require('./ticket-art.helper');
 
-/** A dónde lleva el QR del aviso de Pensil.Pos al final del ticket. */
-const AD_URL = 'https://pensildevs.com';
+/** A dónde lleva el QR de Pensil.Pos al final del ticket. */
+const PENSILPOS_URL = 'https://pensilpos.com';
 
 /** Pesos como los ve el cliente: `$12.250`. */
 const money = (value) => `$${value.toLocaleString('es-CO')}`;
@@ -16,17 +17,9 @@ const money = (value) => `$${value.toLocaleString('es-CO')}`;
 const formatKilograms = (grams) =>
     (grams / 1000).toLocaleString('es-CO', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 
-/**
- * Centra el texto y lo rellena con espacios hasta `width`: así la franja negra (texto invertido)
- * ocupa toda la línea y no solo las letras.
- * @param {String} text
- * @param {Number} width - caracteres de la línea
- * @returns {String}
- */
-const saleBand = (text, width) => {
-    const left = Math.floor((width - text.length) / 2);
-    return ' '.repeat(Math.max(0, left)) + text + ' '.repeat(Math.max(0, width - text.length - left));
-};
+/** Imprime un dibujo (franja o QR) de todo el ancho del papel. */
+const printDrawing = (encoder, canvas) =>
+    encoder.align('center').image(canvas, canvas.width, canvas.height, 'threshold');
 
 /** Línea punteada del ancho del papel. */
 const dashedRule = (encoder) => encoder.line('-'.repeat(config.printer.paper.columns));
@@ -46,25 +39,30 @@ const buildLogoSection = (encoder, logo) => {
 
     return encoder
         .align('center')
-        .image(logo, logo.width, logo.height, 'atkinson')
-        .newline();
+        .image(logo, logo.width, logo.height, 'atkinson');
 };
 
 /**
- * Construye la sección del encabezado del establecimiento
+ * Construye la sección del encabezado del establecimiento. Con logo no se repite el nombre:
+ * el logo ya lo dice.
  * @param {Object} encoder - Instancia del encoder
  * @param {Object} establishment - Información del establecimiento
+ * @param {{ withName?: Boolean }} [options]
  * @returns {Object} encoder actualizado
  */
-const buildEstablishmentSection = (encoder, establishment) => {
-    let ticketEncoder = encoder
-        .align('center')
-        .font('A')
-        .bold(true)
-        .size(2, 2)
-        .line(establishment.name)
-        .size(1, 1)
-        .bold(false)
+const buildEstablishmentSection = (encoder, establishment, { withName = true } = {}) => {
+    let ticketEncoder = encoder.align('center').font('A');
+
+    if (withName) {
+        ticketEncoder = ticketEncoder
+            .bold(true)
+            .size(2, 2)
+            .line(establishment.name)
+            .size(1, 1)
+            .bold(false);
+    }
+
+    ticketEncoder = ticketEncoder
         .line(`NIT: ${establishment.nit}`)
         .line(establishment.address)
         .line(`WhatsApp ${establishment.phone}`);
@@ -83,13 +81,10 @@ const buildEstablishmentSection = (encoder, establishment) => {
  * @returns {Object} encoder actualizado
  */
 const buildMetadataSection = (encoder, metadata) => {
-    let ticketEncoder = encoder
-        .align('left')
-        .invert(true)
-        .bold(true)
-        .line(saleBand('DETALLE DE LA VENTA', config.printer.paper.columns))
-        .bold(false)
-        .invert(false);
+    let ticketEncoder = printDrawing(
+        encoder,
+        art.drawBand('DETALLE DE LA VENTA', { width: config.printer.paper.dots })
+    ).align('left');
 
     ticketEncoder = amountLine(ticketEncoder, metadata.date, metadata.time);
 
@@ -178,28 +173,15 @@ const buildSummarySection = (encoder, { metadata, deliveryCost, paymentMethods }
 };
 
 /**
- * El total grande dentro de una franja negra. A doble tamaño caben la mitad de caracteres.
+ * El total grande dentro de una franja negra sólida.
  * @param {Object} encoder - Instancia del encoder
  * @param {Number} total - Total de la venta
  * @returns {Object} encoder actualizado
  */
-const buildTotalSection = (encoder, total) => {
-    const width = config.printer.paper.columns / 2;
-    const amount = money(total);
-    const label = 'TOTAL';
-    const gap = Math.max(1, width - label.length - amount.length - 2);
-
-    return encoder
+const buildTotalSection = (encoder, total) =>
+    printDrawing(encoder, art.drawTotalBand(money(total), { width: config.printer.paper.dots }))
         .align('left')
-        .invert(true)
-        .bold(true)
-        .size(2, 2)
-        .line(` ${label}${' '.repeat(gap)}${amount} `)
-        .size(1, 1)
-        .bold(false)
-        .invert(false)
         .newline();
-};
 
 /**
  * Agradecimiento y código de barras con el número corto de la venta.
@@ -227,27 +209,19 @@ const buildThanksSection = (encoder, saleCode) => {
 };
 
 /**
- * Aviso de Pensil.Pos en un recuadro y, debajo, el QR que abre pensildevs.com.
- * (La impresora no pone un QR dentro de un recuadro ni al lado de un texto.)
+ * Cierre con QR: «Conoce nuestros productos» a la tienda en línea del negocio (si la tiene
+ * encendida) y, a su lado, el de Pensil.Pos. Sin tienda, solo el de Pensil.Pos, centrado.
  * @param {Object} encoder - Instancia del encoder
+ * @param {String|null} storeUrl - Dirección de la tienda en línea del negocio
  * @returns {Object} encoder actualizado
  */
-const buildFooterSection = (encoder) => {
-    return encoder
-        .align('center')
-        .box({ style: 'single', align: 'center', paddingLeft: 1, paddingRight: 1 }, (box) => box
-            .line('¿Tienes un negocio? Vende fácil con')
-            .bold(true)
-            .size(1, 2)
-            .line('Pensil.Pos')
-            .size(1, 1)
-            .bold(false)
-            .line('Hecho por Pensil.Devs')
-            .bold(true)
-            .text('pensildevs.com')
-            .bold(false))
-        .align('center')
-        .qrcode(AD_URL, { model: 2, size: 5, errorlevel: 'm' });
+const buildFooterSection = (encoder, storeUrl) => {
+    const codes = [
+        ...(storeUrl ? [{ url: storeUrl, caption: ['Conoce nuestros', 'productos'] }] : []),
+        { url: PENSILPOS_URL, caption: ['Hecho con', 'Pensil.Pos'] },
+    ];
+
+    return printDrawing(encoder, art.drawQrPanel(codes, { width: config.printer.paper.dots }));
 };
 
 /**
@@ -270,14 +244,16 @@ const buildTicket = (ticketData) => {
         // línea. Sin esto, esos comandos quedan pendientes junto con el primer
         // .align('center'), y al llegar ESC@ a la impresora esta limpia su buffer
         // y descarta el padding de centrado, dejando el nombre del establecimiento
-        // pegado a la izquierda.
+        // pegado a la izquierda. (Con logo, la imagen manda ese mismo salto: no suma papel.)
         .newline();
 
-    // [1] Logo del negocio (si lo tiene)
+    // [1] Logo del negocio (si lo tiene), pegado a los datos del negocio
     ticketEncoder = buildLogoSection(ticketEncoder, ticketData.logo);
 
-    // [2] Información del establecimiento
-    ticketEncoder = buildEstablishmentSection(ticketEncoder, ticketData.establishment);
+    // [2] Información del establecimiento (con logo, sin el nombre)
+    ticketEncoder = buildEstablishmentSection(ticketEncoder, ticketData.establishment, {
+        withName: !ticketData.logo,
+    });
 
     // [3] Franja «DETALLE DE LA VENTA», fecha, quién atendió y cliente
     ticketEncoder = buildMetadataSection(ticketEncoder, ticketData.metadata);
@@ -295,22 +271,21 @@ const buildTicket = (ticketData) => {
     // [6] Resumen: productos, domicilio, medio de pago
     ticketEncoder = buildSummarySection(ticketEncoder, ticketData);
 
-    // [7] Total en franja negra
+    // [7] Total en franja negra sólida
     ticketEncoder = buildTotalSection(ticketEncoder, ticketData.total);
 
     // [8] Gracias y código de barras de la venta
     ticketEncoder = buildThanksSection(ticketEncoder, ticketData.saleCode);
 
-    // [9] Aviso de Pensil.Pos con QR
-    ticketEncoder = buildFooterSection(ticketEncoder);
+    // [9] QR de la tienda del negocio (si la tiene) y de Pensil.Pos
+    ticketEncoder = buildFooterSection(ticketEncoder, ticketData.establishment.storeUrl);
 
     // [10] Finalizar y codificar
     return ticketEncoder.cut().encode();
 };
 
 module.exports = {
-    AD_URL,
-    saleBand,
+    PENSILPOS_URL,
     buildTicket,
     buildLogoSection,
     buildEstablishmentSection,

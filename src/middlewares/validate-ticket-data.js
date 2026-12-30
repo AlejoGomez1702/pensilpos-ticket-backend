@@ -1,3 +1,5 @@
+const isWebAddress = (url) => typeof url === 'string' && /^https?:\/\//i.test(url);
+
 
 const validateTicketData = ( req, res, next ) => {
     
@@ -8,6 +10,7 @@ const validateTicketData = ( req, res, next ) => {
         establishment_email,
         establishment_address,
         establishment_logo,
+        establishment_store_url,
         waiter_name,
         sale_data
     } = req.body;
@@ -20,7 +23,9 @@ const validateTicketData = ( req, res, next ) => {
         email: establishment_email || null,
         address: establishment_address || 'Colombia',
         // Dirección del logo del negocio; logo-loader solo acepta http(s) y, si falla, no hay logo.
-        logoUrl: establishment_logo || null
+        logoUrl: establishment_logo || null,
+        // Tienda en línea del negocio, para el QR «Conoce nuestros productos»: solo http(s).
+        storeUrl: isWebAddress(establishment_store_url) ? establishment_store_url : null
     };
 
     // [2] Metadatos del ticket (fecha, hora, usuario, observaciones)

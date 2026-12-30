@@ -1,8 +1,10 @@
 const { createCanvas, loadImage } = require('canvas');
 
 /** Tamaño máximo del logo en el ticket, en puntos de la impresora (80 mm = 576 puntos de ancho). */
-const LOGO_MAX_WIDTH = 256;
-const LOGO_MAX_HEIGHT = 128;
+const LOGO_MAX_WIDTH = 384;
+const LOGO_MAX_HEIGHT = 224;
+/** Un punto más claro que esto se toma como fondo al recortar los márgenes del logo. */
+const BACKGROUND_LIGHTNESS = 240;
 /** Si el logo no llega en este tiempo, el ticket sale sin logo: la venta no espera. */
 const LOGO_TIMEOUT_MS = 3000;
 /** Un logo más pesado no es un logo: se ignora para no llenar la memoria del PC del negocio. */
@@ -27,19 +29,50 @@ const fitLogo = (width, height) => {
     return { width: roundToEight(width * scale), height: roundToEight(height * scale) };
 };
 
+/** Dibuja sobre blanco: un PNG con fondo transparente saldría negro en papel térmico. */
+const onWhite = (source, width, height, sx = 0, sy = 0, sw = width, sh = height, dw = width, dh = height) => {
+    const canvas = createCanvas(dw, dh);
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#ffffff';
+    context.fillRect(0, 0, dw, dh);
+    context.drawImage(source, sx, sy, sw, sh, 0, 0, dw, dh);
+    return canvas;
+};
+
 /**
- * Dibuja el logo sobre blanco: un PNG con fondo transparente saldría negro en papel térmico.
+ * El recuadro donde está el dibujo, sin el margen vacío alrededor (que gastaría papel).
+ * @param {import('canvas').Canvas} canvas - el logo ya sobre blanco
+ * @returns {{ x: number, y: number, width: number, height: number }}
+ */
+const contentBox = (canvas) => {
+    const { width, height } = canvas;
+    const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+    let [left, top, right, bottom] = [width, height, -1, -1];
+    for (let y = 0; y < height; y += 1) {
+        for (let x = 0; x < width; x += 1) {
+            const i = (y * width + x) * 4;
+            if (Math.min(data[i], data[i + 1], data[i + 2]) < BACKGROUND_LIGHTNESS) {
+                left = Math.min(left, x);
+                right = Math.max(right, x);
+                top = Math.min(top, y);
+                bottom = Math.max(bottom, y);
+            }
+        }
+    }
+    if (right < 0) return { x: 0, y: 0, width, height };
+    return { x: left, y: top, width: right - left + 1, height: bottom - top + 1 };
+};
+
+/**
+ * Deja el logo listo para la impresora: sobre blanco, sin márgenes vacíos y del tamaño del ticket.
  * @param {import('canvas').Image} image
  * @returns {import('canvas').Canvas}
  */
 const toPrintableLogo = (image) => {
-    const { width, height } = fitLogo(image.width, image.height);
-    const canvas = createCanvas(width, height);
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#ffffff';
-    context.fillRect(0, 0, width, height);
-    context.drawImage(image, 0, 0, width, height);
-    return canvas;
+    const full = onWhite(image, image.width, image.height);
+    const box = contentBox(full);
+    const { width, height } = fitLogo(box.width, box.height);
+    return onWhite(full, box.width, box.height, box.x, box.y, box.width, box.height, width, height);
 };
 
 const download = async (url, timeoutMs) => {

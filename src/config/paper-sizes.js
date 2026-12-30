@@ -7,12 +7,15 @@
  *
  * Reglas de un perfil:
  * - columns: caracteres por línea con fuente A (ej. 48 para 80mm).
+ * - dots: ancho de impresión en puntos (80mm = 576), múltiplo de 8; lo usan las
+ *   partes que se imprimen como imagen (franjas negras y QR).
  * - lineTable: columnas de las líneas con monto del ticket de venta (detalle a la
  *   izquierda, monto a la derecha). La suma de los anchos debe ser igual a columns.
  */
 const PAPER_SIZES = {
     '80mm': {
         columns: 48,
+        dots: 576,
         lineTable: [
             { width: 34, align: 'left' },
             { width: 14, align: 'right' }

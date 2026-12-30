@@ -7,6 +7,8 @@ describe('getPaperSize', () => {
         expect(paper.name).toBe('80mm');
         expect(paper.columns).toBe(48);
         expect(paper.lineTable).toHaveLength(2);
+        expect(paper.dots).toBe(576);
+        expect(paper.dots % 8).toBe(0);
     });
 
     it('lanza un error si el tamaño no está soportado', () => {

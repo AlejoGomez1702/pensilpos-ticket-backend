@@ -28,7 +28,7 @@ describe('validateTicketData', () => {
 
         expect(req.ticket.printer).toEqual({ name: 'Pensilpos' });
         expect(req.ticket.establishment).toEqual({
-            name: 'El Sultan', nit: '123-4', phone: '3001234567', email: 'caja@sultan.com', address: 'Cali', logoUrl: null,
+            name: 'El Sultan', nit: '123-4', phone: '3001234567', email: 'caja@sultan.com', address: 'Cali', logoUrl: null, storeUrl: null,
         });
         expect(req.ticket.products).toEqual([
             { name: 'Perro', quantity: 2, unitPrice: 15000, total: 30000, note: 'sin cebolla' },
@@ -49,7 +49,7 @@ describe('validateTicketData', () => {
         validateTicketData(req, {}, jest.fn());
 
         expect(req.ticket.establishment).toEqual({
-            name: 'El Sultan', nit: 'xxx.xxx.xxx-x', phone: '3xx-xxx-xxxx', email: null, address: 'Colombia', logoUrl: null,
+            name: 'El Sultan', nit: 'xxx.xxx.xxx-x', phone: '3xx-xxx-xxxx', email: null, address: 'Colombia', logoUrl: null, storeUrl: null,
         });
         expect(req.ticket.saleCode).toBeNull();
         expect(req.ticket.paymentMethods).toEqual([]);
@@ -106,6 +106,16 @@ describe('validateTicketData: productos por peso (SPEC-051)', () => {
             validateTicketData(req, {}, jest.fn());
 
             expect(req.ticket.establishment.logoUrl).toBe('https://cdn.pensilpos.com/logo.png');
+        });
+
+        it('pasa la tienda en línea del negocio solo si es una dirección web', () => {
+            const req = createReq({ ...base(), establishment_store_url: 'https://tequilazo.pensilpos.com' });
+            validateTicketData(req, {}, jest.fn());
+            expect(req.ticket.establishment.storeUrl).toBe('https://tequilazo.pensilpos.com');
+
+            const odd = createReq({ ...base(), establishment_store_url: 'javascript:alert(1)' });
+            validateTicketData(odd, {}, jest.fn());
+            expect(odd.ticket.establishment.storeUrl).toBeNull();
         });
 
         it('el número corto de la venta son los últimos 10 caracteres de su id, en mayúscula', () => {
