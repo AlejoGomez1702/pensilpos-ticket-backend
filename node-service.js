@@ -7,7 +7,6 @@ const svc = new Service({
     script: path.join(__dirname, 'src', 'app.js'),
     // Configuración de auto-inicio
     nodeOptions: [
-        '--harmony',
         '--max_old_space_size=4096'
     ],
     // Auto-reinicio en caso de fallo

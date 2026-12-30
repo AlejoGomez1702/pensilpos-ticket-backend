@@ -1,6 +1,6 @@
-jest.mock('@point-of-sale/system-receipt-printer', () => ({ getPrinters: jest.fn() }));
+jest.mock('../../src/printer/windows-receipt-printer', () => ({ WindowsReceiptPrinter: { getPrinters: jest.fn() } }));
 
-const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
+const { WindowsReceiptPrinter: SystemReceiptPrinter } = require('../../src/printer/windows-receipt-printer');
 const { validatePrinter } = require('../../src/middlewares/validate-printer');
 const config = require('../../src/config/config');
 

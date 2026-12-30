@@ -1,4 +1,4 @@
-jest.mock('@point-of-sale/system-receipt-printer', () => jest.fn());
+jest.mock('../../src/printer/windows-receipt-printer', () => ({ WindowsReceiptPrinter: jest.fn() }));
 jest.mock('../../src/helpers/printer.helper', () => ({ sendToPrinter: jest.fn() }));
 jest.mock('../../src/helpers/ticket-builder.helper', () => ({ buildTicket: jest.fn() }));
 jest.mock('../../src/helpers/kitchen-ticket-builder.helper', () => ({ buildKitchenTicket: jest.fn() }));
@@ -6,7 +6,7 @@ jest.mock('../../src/helpers/printer-queue.helper', () => ({ clearPrintQueue: je
 jest.mock('../../src/helpers/cash-drawer.helper', () => ({ buildOpenCashDrawer: jest.fn() }));
 jest.mock('../../src/helpers/logo-loader.helper', () => ({ loadLogo: jest.fn() }));
 
-const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
+const { WindowsReceiptPrinter: SystemReceiptPrinter } = require('../../src/printer/windows-receipt-printer');
 const { sendToPrinter } = require('../../src/helpers/printer.helper');
 const { buildTicket } = require('../../src/helpers/ticket-builder.helper');
 const { buildKitchenTicket } = require('../../src/helpers/kitchen-ticket-builder.helper');

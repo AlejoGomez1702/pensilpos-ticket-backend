@@ -4,11 +4,14 @@ Servicio local para impresión de tickets en impresoras térmicas ESC/POS.
 
 ## 🚀 Tecnologías
 
-- Node.js + Express
+- Node.js 22.12 o más nuevo (probado en Node 26 LTS) + Express
 - ReceiptPrinterEncoder (ESC/POS)
+- Impresión de Windows (winspool) con koffi: no hay que compilar nada al instalar
 - node-windows (servicio de Windows)
 
 ## 📦 Instalación
+
+Requiere Node 22.12 o más nuevo (se recomienda Node 26 LTS). No hace falta Visual Studio ni Python: ninguna dependencia se compila.
 
 ```bash
 npm install
