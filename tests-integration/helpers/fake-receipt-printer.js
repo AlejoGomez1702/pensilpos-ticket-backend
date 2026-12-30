@@ -1,5 +1,5 @@
 /**
- * Doble de @point-of-sale/system-receipt-printer: reemplaza la impresora física.
+ * Doble de src/printer/windows-receipt-printer: reemplaza la impresora física.
  * Guarda los trabajos enviados para poder inspeccionarlos y emite 'printed'
  * de forma asíncrona, como lo haría el driver real.
  */

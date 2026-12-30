@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Guía para Claude Code al trabajar en **pensilpos-ticket-backend**: el servicio **local** que imprime los tickets de venta de Pensil.Pos en impresoras térmicas ESC/POS. Corre en el PC del negocio (puerto 3000), normalmente instalado como servicio de Windows. **No se despliega en la nube.** El README es la presentación para quien lo instala; este archivo, las reglas para trabajar en el código.
+Guía para Claude Code al trabajar en **pensilpos-ticket-backend**: el servicio **local** que imprime los tickets de venta de Pensil.Pos en impresoras térmicas ESC/POS. Corre en el PC del negocio (puerto 3000), normalmente instalado como servicio de Windows. Funciona con Node 22.12 o más nuevo (probado en Node 26 LTS). **No se despliega en la nube.** El README es la presentación para quien lo instala; este archivo, las reglas para trabajar en el código.
 
 ## Comandos
 
@@ -36,6 +36,8 @@ src/
 ├── middlewares/           validate-printer (la impresora de PRINTER_NAME existe) → check() de express-validator → validate-fields (400)
 │                          → validate-ticket-data / validate-kitchen-ticket-data (mapean el body a req.ticket en camelCase)
 ├── controllers/           printer.controller.js: arma el ticket y lo imprime en cola (withPrintLock)
+├── printer/               windows-receipt-printer (getPrinters, print, avisos 'printed'/'error') sobre winspool.js:
+│                          la impresión de Windows (winspool.drv) llamada con koffi, sin compilar nada; bytes RAW
 └── helpers/               ticket-builder / kitchen-ticket-builder (ESC/POS con @point-of-sale/receipt-printer-encoder + canvas),
                            logo-loader (descarga el logo del negocio, recorta su margen vacío, lo ajusta a la impresora y lo guarda en memoria),
                            ticket-art (dibuja las franjas negras y los QR como imágenes, con canvas y qrcode),
@@ -79,5 +81,6 @@ Reglas que no se deben romper:
 
 - **`package-lock.json` está en `.gitignore`:** cada `npm install` puede traer versiones distintas de las dependencias (incluidas las nativas, `canvas` y la impresora). Versionarlo es una decisión del equipo; no lo cambies sin pedirlo.
 - **Costo del billar recalculado aquí** (ver "Arquitectura"): si el ticket debe mostrar exactamente lo cobrado, el frontend tendría que enviar el monto y este servicio imprimirlo.
+- **Sin librerías nativas que compilar** (2026-12-30): `@point-of-sale/system-receipt-printer` dependía de `@grandchef/node-printer`, que no compila en Node 24/26 (V8 pide C++20). Se cambió por `src/printer/` con koffi (binarios listos para cada Node). `canvas` también trae binarios. Si agregas una dependencia nativa, confirma que tenga binarios para Windows y para la versión de Node del negocio.
 - `isPrinterOnline` en `validate-printer.js` siempre devuelve `true` (TODO): Windows reporta estados transitorios que daban falsos negativos.
 - SonarQube local (`npm run sonar`) depende de un servidor que el equipo ya no levanta (el backend lo retiró el 2026-10-20).

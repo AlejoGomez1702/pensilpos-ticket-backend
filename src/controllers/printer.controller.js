@@ -1,4 +1,4 @@
-const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
+const { WindowsReceiptPrinter } = require('../printer/windows-receipt-printer');
 const { request, response } = require('express');
 const { sendToPrinter } = require('../helpers/printer.helper');
 const { buildTicket } = require('../helpers/ticket-builder.helper');
@@ -36,7 +36,7 @@ const printTicket = async( req = request, res = response ) => {
         // [2] Esperar turno y ejecutar impresión de forma secuencial
         await withPrintLock(async () => {
             // [2.1] Inicializar impresora
-            const receiptPrinter = new SystemReceiptPrinter({ name: printer.name });
+            const receiptPrinter = new WindowsReceiptPrinter({ name: printer.name });
 
             // [2.2] Imprimir ticket
             await sendToPrinter(receiptPrinter, data);
@@ -79,7 +79,7 @@ const printKitchenTicket = async( req = request, res = response ) => {
         // [2] Esperar turno y ejecutar impresión de forma secuencial
         await withPrintLock(async () => {
             // [2.1] Inicializar impresora
-            const receiptPrinter = new SystemReceiptPrinter({ name: printer.name });
+            const receiptPrinter = new WindowsReceiptPrinter({ name: printer.name });
 
             // [2.2] Imprimir ticket de cocina
             await sendToPrinter(receiptPrinter, data);
@@ -124,7 +124,7 @@ const openCashDrawer = async( req, res ) => {
         const data = buildOpenCashDrawer();
 
         await withPrintLock(async () => {
-            const receiptPrinter = new SystemReceiptPrinter({ name: printer.name });
+            const receiptPrinter = new WindowsReceiptPrinter({ name: printer.name });
 
             await sendToPrinter(receiptPrinter, data);
 

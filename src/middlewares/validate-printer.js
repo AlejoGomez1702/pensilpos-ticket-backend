@@ -1,5 +1,5 @@
 const { request, response } = require("express");
-const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
+const { WindowsReceiptPrinter } = require('../printer/windows-receipt-printer');
 const { exec } = require('child_process');
 const util = require('util');
 const execPromise = util.promisify(exec);
@@ -24,7 +24,7 @@ const validatePrinter = async (req = request, res = response, next) => {
     try {
         req.ticket = {};
         // Obtener lista de impresoras disponibles
-        const printers = SystemReceiptPrinter.getPrinters();
+        const printers = WindowsReceiptPrinter.getPrinters();
         
         // Buscar la impresora configurada (PRINTER_NAME)
         const printerName = config.printer.name;

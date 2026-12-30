@@ -1,7 +1,9 @@
 const request = require('supertest');
 
 // Frontera externa (impresora física y spooler de Windows): se reemplazan por dobles.
-jest.mock('@point-of-sale/system-receipt-printer', () => require('../helpers/fake-receipt-printer').FakeReceiptPrinter);
+jest.mock('../../src/printer/windows-receipt-printer', () => ({
+    WindowsReceiptPrinter: require('../helpers/fake-receipt-printer').FakeReceiptPrinter,
+}));
 jest.mock('../../src/helpers/printer-queue.helper', () => ({
     clearPrintQueue: jest.fn().mockResolvedValue({ success: true }),
 }));
