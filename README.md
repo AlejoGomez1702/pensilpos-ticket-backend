@@ -32,7 +32,13 @@ Para soportar un nuevo tamaño de papel, agregar un perfil en `src/config/paper-
 
 ### Logo del negocio
 
-Si el negocio tiene logo en Pensil.Pos, la web manda su dirección (`establishment_logo`) y el servicio lo descarga, lo pasa a blanco y negro y lo imprime arriba del ticket. Se guarda en memoria, así que solo se descarga la primera vez. Sin internet o si la descarga se demora más de 3 segundos, el ticket sale sin logo.
+Si el negocio tiene logo en Pensil.Pos, la web manda su dirección (`establishment_logo`) y el servicio lo descarga, le quita el margen vacío, lo pasa a blanco y negro y lo imprime arriba del ticket en lugar del nombre del negocio. Se guarda en memoria, así que solo se descarga la primera vez. Sin internet o si la descarga se demora más de 3 segundos, el ticket sale sin logo.
+
+### QR al final del ticket
+
+Si el negocio tiene su tienda en línea encendida, la web manda su dirección (`establishment_store_url`) y el ticket cierra con dos QR: «Conoce nuestros productos» (la tienda) y «Hecho con Pensil.Pos» (pensilpos.com). Sin tienda, solo el de Pensil.Pos.
+
+Al actualizar el servicio en un negocio, correr `npm install`: el ticket usa la librería `qrcode` (JavaScript puro, no compila nada).
 
 ### Cajón de dinero
 
