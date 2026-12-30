@@ -7,17 +7,15 @@
  *
  * Reglas de un perfil:
  * - columns: caracteres por línea con fuente A (ej. 48 para 80mm).
- * - productsTable: columnas de la tabla de productos del ticket de venta
- *   (Producto, CT, Unit, Total). La suma de los anchos debe ser igual a columns.
+ * - lineTable: columnas de las líneas con monto del ticket de venta (detalle a la
+ *   izquierda, monto a la derecha). La suma de los anchos debe ser igual a columns.
  */
 const PAPER_SIZES = {
     '80mm': {
         columns: 48,
-        productsTable: [
-            { width: 22, align: 'left' },
-            { width: 3,  align: 'center' },
-            { width: 11, align: 'right' },
-            { width: 12, align: 'right' }
+        lineTable: [
+            { width: 34, align: 'left' },
+            { width: 14, align: 'right' }
         ]
     }
 };
@@ -34,9 +32,9 @@ const getPaperSize = (name) => {
         throw new Error(`Tamaño de papel "${name}" no soportado. Opciones: ${Object.keys(PAPER_SIZES).join(', ')}`);
     }
 
-    const tableWidth = paper.productsTable.reduce((sum, column) => sum + column.width, 0);
+    const tableWidth = paper.lineTable.reduce((sum, column) => sum + column.width, 0);
     if (tableWidth !== paper.columns) {
-        throw new Error(`Tamaño de papel "${name}": la tabla de productos suma ${tableWidth} columnas y debe sumar ${paper.columns}`);
+        throw new Error(`Tamaño de papel "${name}": la tabla de líneas suma ${tableWidth} columnas y debe sumar ${paper.columns}`);
     }
 
     return { name, ...paper };

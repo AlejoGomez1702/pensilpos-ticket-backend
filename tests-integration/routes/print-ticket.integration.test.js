@@ -56,7 +56,7 @@ describe('POST /api/printer/print-ticket', () => {
         expect(text).toContain('El Sultan');
         expect(text).toContain('Perro Ranchero');
         expect(text).toContain('> sin cebolla');
-        expect(text).toContain('TOTAL: $38.500');
+        expect(text).toMatch(/TOTAL\s+\$38\.500/);
     });
 
     it('imprime una venta de solo tiempo de billar', async () => {
@@ -119,5 +119,115 @@ describe('POST /api/printer/print-ticket', () => {
         expect(failed.body.error).toBe('Error de impresora: Papel atascado');
         expect(next.status).toBe(200);
         expect(FakeReceiptPrinter.jobs).toHaveLength(1);
+    });
+});
+
+describe('POST /api/printer/print-ticket: diseño B', () => {
+    const http = require('http');
+    const { createCanvas } = require('canvas');
+    const { clearLogoCache } = require('../../src/helpers/logo-loader.helper');
+    const ESC = 0x1b;
+    const GS = 0x1d;
+    const containsBytes = (data, sequence) => {
+        const bytes = Array.from(data);
+        return bytes.some((_, i) => sequence.every((byte, j) => bytes[i + j] === byte));
+    };
+
+    let app;
+    let logoServer;
+    let logoRequests = 0;
+    let baseUrl;
+
+    beforeAll(async () => {
+        app = buildTestApp();
+        // Frontera externa: el almacenamiento de imágenes donde vive el logo, con un servidor local.
+        const canvas = createCanvas(300, 120);
+        canvas.getContext('2d').fillRect(0, 0, 150, 60);
+        const png = canvas.toBuffer('image/png');
+        logoServer = http.createServer((req, res) => {
+            logoRequests += 1;
+            if (req.url === '/logo.png') {
+                res.writeHead(200, { 'Content-Type': 'image/png' });
+                return res.end(png);
+            }
+            res.writeHead(404);
+            return res.end();
+        });
+        await new Promise((resolve) => logoServer.listen(0, '127.0.0.1', resolve));
+        baseUrl = `http://127.0.0.1:${logoServer.address().port}`;
+    });
+
+    afterAll(async () => {
+        await new Promise((resolve) => logoServer.close(resolve));
+    });
+
+    beforeEach(() => {
+        FakeReceiptPrinter.reset();
+        clearLogoCache();
+        logoRequests = 0;
+        jest.spyOn(console, 'log').mockImplementation(() => {});
+        jest.spyOn(console, 'warn').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    const saleWithDesignB = (overrides = {}) => ({
+        ...validSale(),
+        sale_data: {
+            ...validSale().sale_data,
+            id: '6952f1a0b3c4d56a1f3c9e2b',
+            payment_methods: [{ method: 'Efectivo', amount: 38500 }],
+        },
+        ...overrides,
+    });
+
+    it('imprime el logo del negocio, el código de barras de la venta, con qué pagó y el aviso con QR', async () => {
+        const res = await request(app)
+            .post('/api/printer/print-ticket')
+            .send(saleWithDesignB({ establishment_logo: `${baseUrl}/logo.png` }));
+
+        expect(res.status).toBe(200);
+        const data = FakeReceiptPrinter.jobs[0].data;
+        const text = toText(data);
+        expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(true);
+        expect(containsBytes(data, [GS, 0x6b])).toBe(true);
+        expect(text).toContain('Venta 6A1F3C9E2B');
+        expect(text).toMatch(/Pag. con: Efectivo/);
+        expect(text).toContain('DETALLE DE LA VENTA');
+        expect(text).toContain('Hecho por Pensil.Devs');
+        expect(text).toContain('https://pensildevs.com');
+    });
+
+    it('descarga el logo una sola vez aunque se impriman varias ventas', async () => {
+        const body = saleWithDesignB({ establishment_logo: `${baseUrl}/logo.png` });
+
+        await request(app).post('/api/printer/print-ticket').send(body);
+        await request(app).post('/api/printer/print-ticket').send(body);
+
+        expect(FakeReceiptPrinter.jobs).toHaveLength(2);
+        expect(logoRequests).toBe(1);
+    });
+
+    it('imprime igual, sin logo, si el logo no se puede descargar', async () => {
+        const res = await request(app)
+            .post('/api/printer/print-ticket')
+            .send(saleWithDesignB({ establishment_logo: `${baseUrl}/no-existe.png` }));
+
+        expect(res.status).toBe(200);
+        const data = FakeReceiptPrinter.jobs[0].data;
+        expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(false);
+        expect(toText(data)).toContain('El Sultan');
+    });
+
+    it('no intenta leer archivos del equipo aunque la dirección del logo lo pida', async () => {
+        const res = await request(app)
+            .post('/api/printer/print-ticket')
+            .send(saleWithDesignB({ establishment_logo: '/etc/passwd' }));
+
+        expect(res.status).toBe(200);
+        expect(containsBytes(FakeReceiptPrinter.jobs[0].data, [ESC, 0x2a, 0x21])).toBe(false);
     });
 });

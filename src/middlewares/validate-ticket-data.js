@@ -7,6 +7,7 @@ const validateTicketData = ( req, res, next ) => {
         establishment_phone,
         establishment_email,
         establishment_address,
+        establishment_logo,
         waiter_name,
         sale_data
     } = req.body;
@@ -17,7 +18,9 @@ const validateTicketData = ( req, res, next ) => {
         nit: establishment_nit || 'xxx.xxx.xxx-x',
         phone: establishment_phone || '3xx-xxx-xxxx',
         email: establishment_email || null,
-        address: establishment_address || 'Colombia'
+        address: establishment_address || 'Colombia',
+        // Dirección del logo del negocio; logo-loader solo acepta http(s) y, si falla, no hay logo.
+        logoUrl: establishment_logo || null
     };
 
     // [2] Metadatos del ticket (fecha, hora, usuario, observaciones)
@@ -68,6 +71,16 @@ const validateTicketData = ( req, res, next ) => {
         hourlyRate: billiard_sale.hourly_rate,
         cost: billiard_sale.hourly_rate * billiard_sale.elapsed_minutes / 60
     } : null;
+
+    // [7] Número corto de la venta para el código de barras: los últimos 10 caracteres del id
+    const saleId = sale_data.id || sale_data._id;
+    req.ticket.saleCode = saleId ? String(saleId).slice(-10).toUpperCase() : null;
+
+    // [8] Medios de pago con monto (una venta fiada sin abono no trae ninguno)
+    const paidMethods = (sale_data.payment_methods || [])
+        .filter(({ method, amount }) => method && amount > 0)
+        .map(({ method }) => method);
+    req.ticket.paymentMethods = [...new Set(paidMethods)];
 
     next();
 };

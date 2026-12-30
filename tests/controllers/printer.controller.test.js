@@ -4,12 +4,14 @@ jest.mock('../../src/helpers/ticket-builder.helper', () => ({ buildTicket: jest.
 jest.mock('../../src/helpers/kitchen-ticket-builder.helper', () => ({ buildKitchenTicket: jest.fn() }));
 jest.mock('../../src/helpers/printer-queue.helper', () => ({ clearPrintQueue: jest.fn() }));
 jest.mock('../../src/helpers/cash-drawer.helper', () => ({ buildOpenCashDrawer: jest.fn() }));
+jest.mock('../../src/helpers/logo-loader.helper', () => ({ loadLogo: jest.fn() }));
 
 const SystemReceiptPrinter = require('@point-of-sale/system-receipt-printer');
 const { sendToPrinter } = require('../../src/helpers/printer.helper');
 const { buildTicket } = require('../../src/helpers/ticket-builder.helper');
 const { buildKitchenTicket } = require('../../src/helpers/kitchen-ticket-builder.helper');
 const { clearPrintQueue } = require('../../src/helpers/printer-queue.helper');
+const { loadLogo } = require('../../src/helpers/logo-loader.helper');
 const { printTicket, printKitchenTicket } = require('../../src/controllers/printer.controller');
 
 const createRes = () => {
@@ -32,6 +34,7 @@ describe.each([
         jest.spyOn(console, 'warn').mockImplementation(() => {});
         jest.spyOn(console, 'error').mockImplementation(() => {});
         builder.mockReturnValue(data);
+        loadLogo.mockResolvedValue(null);
         sendToPrinter.mockResolvedValue({ success: true });
         clearPrintQueue.mockResolvedValue({ success: true });
     });
@@ -169,7 +172,10 @@ describe('openCashDrawer', () => {
             finishTicket = resolve;
         }));
 
+        loadLogo.mockResolvedValue(null);
         const ticket = printTicket(req(), createRes());
+        // El ticket ya pidió turno (el logo se carga antes de entrar a la cola).
+        await new Promise(setImmediate);
         const drawer = openCashDrawer(req(), createRes());
         await new Promise(setImmediate);
 
@@ -180,5 +186,35 @@ describe('openCashDrawer', () => {
 
         expect(sendToPrinter).toHaveBeenCalledTimes(2);
         expect(sendToPrinter).toHaveBeenLastCalledWith(expect.any(SystemReceiptPrinter), data);
+    });
+});
+
+describe('printTicket: logo del negocio (diseño B)', () => {
+    beforeEach(() => {
+        jest.spyOn(console, 'log').mockImplementation(() => {});
+        buildTicket.mockReturnValue(new Uint8Array([1]));
+        sendToPrinter.mockResolvedValue({ success: true });
+        clearPrintQueue.mockResolvedValue({ success: true });
+    });
+
+    it('carga el logo del negocio y se lo pasa al ticket', async () => {
+        const logo = { width: 64, height: 32 };
+        loadLogo.mockResolvedValue(logo);
+        const ticket = { printer: { name: 'Pensilpos' }, establishment: { name: 'El Sultan', logoUrl: 'https://cdn/logo.png' } };
+
+        await printTicket({ ticket }, createRes());
+
+        expect(loadLogo).toHaveBeenCalledWith('https://cdn/logo.png');
+        expect(buildTicket).toHaveBeenCalledWith(expect.objectContaining({ logo, establishment: ticket.establishment }));
+    });
+
+    it('imprime sin logo si no se pudo cargar', async () => {
+        loadLogo.mockResolvedValue(null);
+        const res = createRes();
+
+        await printTicket({ ticket: { printer: { name: 'Pensilpos' }, establishment: { name: 'El Sultan' } } }, res);
+
+        expect(buildTicket).toHaveBeenCalledWith(expect.objectContaining({ logo: null }));
+        expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ ok: true }));
     });
 });

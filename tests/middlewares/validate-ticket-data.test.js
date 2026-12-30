@@ -28,7 +28,7 @@ describe('validateTicketData', () => {
 
         expect(req.ticket.printer).toEqual({ name: 'Pensilpos' });
         expect(req.ticket.establishment).toEqual({
-            name: 'El Sultan', nit: '123-4', phone: '3001234567', email: 'caja@sultan.com', address: 'Cali',
+            name: 'El Sultan', nit: '123-4', phone: '3001234567', email: 'caja@sultan.com', address: 'Cali', logoUrl: null,
         });
         expect(req.ticket.products).toEqual([
             { name: 'Perro', quantity: 2, unitPrice: 15000, total: 30000, note: 'sin cebolla' },
@@ -49,8 +49,10 @@ describe('validateTicketData', () => {
         validateTicketData(req, {}, jest.fn());
 
         expect(req.ticket.establishment).toEqual({
-            name: 'El Sultan', nit: 'xxx.xxx.xxx-x', phone: '3xx-xxx-xxxx', email: null, address: 'Colombia',
+            name: 'El Sultan', nit: 'xxx.xxx.xxx-x', phone: '3xx-xxx-xxxx', email: null, address: 'Colombia', logoUrl: null,
         });
+        expect(req.ticket.saleCode).toBeNull();
+        expect(req.ticket.paymentMethods).toEqual([]);
         expect(req.ticket.metadata.clientName).toBeNull();
         expect(req.ticket.deliveryCost).toBeNull();
     });
@@ -93,5 +95,53 @@ describe('validateTicketData: productos por peso (SPEC-051)', () => {
             { name: 'Pulpa De Mora', quantity: 2, unitPrice: 5500, total: 11000, note: null },
         ]);
         expect(req.ticket.metadata.totalArticles).toBe(3);
+    });
+
+    describe('diseño B del ticket', () => {
+        const base = () => ({ establishment_name: 'El Sultan', waiter_name: 'Luis', sale_data: { products: [], total: 0 } });
+
+        it('pasa la dirección del logo del negocio', () => {
+            const req = createReq({ ...base(), establishment_logo: 'https://cdn.pensilpos.com/logo.png' });
+
+            validateTicketData(req, {}, jest.fn());
+
+            expect(req.ticket.establishment.logoUrl).toBe('https://cdn.pensilpos.com/logo.png');
+        });
+
+        it('el número corto de la venta son los últimos 10 caracteres de su id, en mayúscula', () => {
+            const req = createReq({ ...base(), sale_data: { products: [], total: 0, id: '6952f1a0b3c4d56a1f3c9e2b' } });
+
+            validateTicketData(req, {}, jest.fn());
+
+            expect(req.ticket.saleCode).toBe('6A1F3C9E2B');
+        });
+
+        it('también toma el id cuando llega como _id', () => {
+            const req = createReq({ ...base(), sale_data: { products: [], total: 0, _id: '6952f1a0b3c4d56a1f3c9e2b' } });
+
+            validateTicketData(req, {}, jest.fn());
+
+            expect(req.ticket.saleCode).toBe('6A1F3C9E2B');
+        });
+
+        it('lista los medios de pago con monto, sin repetir', () => {
+            const req = createReq({
+                ...base(),
+                sale_data: {
+                    products: [],
+                    total: 0,
+                    payment_methods: [
+                        { method: 'Efectivo', amount: 10000 },
+                        { method: 'Nequi', amount: 5000 },
+                        { method: 'Efectivo', amount: 2000 },
+                        { method: 'Daviplata', amount: 0 },
+                    ],
+                },
+            });
+
+            validateTicketData(req, {}, jest.fn());
+
+            expect(req.ticket.paymentMethods).toEqual(['Efectivo', 'Nequi']);
+        });
     });
 });
