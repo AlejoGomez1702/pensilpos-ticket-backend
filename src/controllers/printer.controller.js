@@ -5,6 +5,7 @@ const { buildTicket } = require('../helpers/ticket-builder.helper');
 const { buildKitchenTicket } = require('../helpers/kitchen-ticket-builder.helper');
 const { clearPrintQueue } = require('../helpers/printer-queue.helper');
 const { buildOpenCashDrawer } = require('../helpers/cash-drawer.helper');
+const { loadLogo } = require('../helpers/logo-loader.helper');
 
 // Semáforo simple para evitar impresiones concurrentes
 let printLock = Promise.resolve();
@@ -27,8 +28,9 @@ const printTicket = async( req = request, res = response ) => {
     const { printer } = req.ticket;
 
     try {
-        // [1] Construir ticket (no requiere lock)
-        const data = buildTicket(req.ticket);
+        // [1] Logo del negocio (si no carga, el ticket sale sin logo) y construir ticket (no requiere lock)
+        const logo = await loadLogo(req.ticket.establishment?.logoUrl);
+        const data = buildTicket({ ...req.ticket, logo });
         console.log(`📄 Datos generados: ${data.length} bytes`);
 
         // [2] Esperar turno y ejecutar impresión de forma secuencial

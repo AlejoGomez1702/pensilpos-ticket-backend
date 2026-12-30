@@ -1,74 +1,204 @@
 const ReceiptPrinterEncoder = require('@point-of-sale/receipt-printer-encoder');
-const { buildTicket, buildProductsTableHeader, buildProductsSection } = require('../../src/helpers/ticket-builder.helper');
+const { createCanvas } = require('canvas');
+const {
+    buildTicket,
+    buildProductsSection,
+    buildLogoSection,
+    saleBand,
+    AD_URL,
+} = require('../../src/helpers/ticket-builder.helper');
 const config = require('../../src/config/config');
 
 // Los textos ASCII viajan tal cual dentro de los bytes ESC/POS.
 const toText = (data) => Buffer.from(data).toString('latin1');
+const GS = 0x1d;
+const ESC = 0x1b;
+
+/** ¿Aparece esta secuencia de bytes dentro de los datos? */
+const containsBytes = (data, sequence) => {
+    const bytes = Array.from(data);
+    return bytes.some((_, i) => sequence.every((byte, j) => bytes[i + j] === byte));
+};
 
 const createTicketData = (overrides = {}) => ({
-    establishment: { name: 'El Sultan', nit: '123-4', phone: '3001234567', email: null, address: 'Cali' },
-    metadata: { date: '07/10/2026', time: '10:30 a. m.', waiter: 'Luis', clientName: null },
+    establishment: { name: 'El Sultan', nit: '123-4', phone: '3001234567', email: null, address: 'Cali', logoUrl: null },
+    metadata: { date: '07/10/2026', time: '10:30 a. m.', waiter: 'Luis', clientName: null, totalArticles: 2 },
     products: [{ name: 'Perro Ranchero', quantity: 2, unitPrice: 15000, total: 30000, note: null }],
     billiard: null,
     total: 30000,
     deliveryCost: null,
+    paymentMethods: [],
+    saleCode: null,
+    logo: null,
     ...overrides,
 });
 
-describe('ticket-builder.helper', () => {
-    describe('buildTicket', () => {
-        it('genera los bytes ESC/POS con la información de la venta', () => {
-            const text = toText(buildTicket(createTicketData()));
+describe('ticket-builder.helper (diseño B)', () => {
+    describe('encabezado del negocio', () => {
+        it('imprime el nombre y los datos de contacto del negocio', () => {
+            const text = toText(buildTicket(createTicketData({
+                establishment: { name: 'El Sultan', nit: '123-4', phone: '3001234567', email: 'caja@sultan.com', address: 'Cali' },
+            })));
 
             expect(text).toContain('El Sultan');
             expect(text).toContain('NIT: 123-4');
-            expect(text).toContain('Atendido por: Luis');
-            expect(text).toContain('Perro Ranchero');
-            expect(text).toContain('TOTAL: $30.000');
-            expect(text).toContain('pensildevs.com');
+            expect(text).toContain('Cali');
+            expect(text).toContain('WhatsApp 3001234567');
+            expect(text).toContain('caja@sultan.com');
         });
 
-        it('incluye las secciones opcionales cuando vienen en los datos', () => {
+        it('no imprime imagen cuando el negocio no tiene logo', () => {
+            const data = buildTicket(createTicketData());
+
+            // ESC * 33: comando de imagen (modo columnas, el que usa el encoder por defecto)
+            expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(false);
+        });
+
+        it('imprime el logo centrado arriba cuando viene en los datos', () => {
+            const logo = createCanvas(64, 32);
+            const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns, createCanvas });
+            const imageSpy = jest.spyOn(encoder, 'image');
+
+            buildLogoSection(encoder, logo);
+
+            expect(imageSpy).toHaveBeenCalledWith(logo, 64, 32, 'atkinson');
+        });
+
+        it('el ticket con logo lleva el comando de imagen', () => {
+            const data = buildTicket(createTicketData({ logo: createCanvas(64, 32) }));
+
+            expect(containsBytes(data, [ESC, 0x2a, 0x21])).toBe(true);
+        });
+    });
+
+    describe('detalle de la venta', () => {
+        it('separa el detalle con una franja negra (texto invertido) de todo el ancho', () => {
+            const data = buildTicket(createTicketData());
+
+            expect(containsBytes(data, [GS, 0x42, 0x01])).toBe(true);
+            expect(toText(data)).toContain('DETALLE DE LA VENTA');
+        });
+
+        it('rellena la franja hasta el ancho del papel para que el negro ocupe toda la línea', () => {
+            expect(saleBand('TOTAL', 10)).toHaveLength(10);
+            expect(saleBand('HOLA', 10)).toBe('   HOLA   ');
+        });
+
+        it('muestra fecha, hora, quién atendió y el cliente si lo hay', () => {
             const text = toText(buildTicket(createTicketData({
-                establishment: { name: 'El Sultan', nit: '1', phone: '1', email: 'caja@sultan.com', address: 'Cali' },
-                metadata: { date: 'd', time: 't', waiter: 'Luis', clientName: 'Ana' },
+                metadata: { date: '07/10/2026', time: '10:30 a. m.', waiter: 'Luis', clientName: 'Ana', totalArticles: 2 },
+            })));
+
+            expect(text).toContain('07/10/2026');
+            expect(text).toContain('10:30 a. m.');
+            expect(text).toMatch(/Atendi.: Luis/);
+            expect(text).toContain('Cliente: Ana');
+        });
+
+        it('pone cada producto en dos líneas: el nombre completo y debajo cantidad, precio y total', () => {
+            const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns });
+            const tableSpy = jest.spyOn(encoder, 'table');
+            const lineSpy = jest.spyOn(encoder, 'line');
+
+            buildProductsSection(encoder, [
+                { name: 'Aguila Light Botella 330', quantity: 1, unitPrice: 5000, total: 5000, note: null },
+            ]);
+
+            expect(lineSpy).toHaveBeenCalledWith('Aguila Light Botella 330');
+            expect(tableSpy).toHaveBeenCalledWith(config.printer.paper.lineTable, [['  1 x $5.000', '$5.000']]);
+        });
+
+        it('imprime la nota del producto debajo', () => {
+            const text = toText(buildTicket(createTicketData({
                 products: [{ name: 'Perro', quantity: 1, unitPrice: 15000, total: 15000, note: 'sin cebolla' }],
+            })));
+
+            expect(text).toContain('> sin cebolla');
+        });
+
+        it('muestra cuántos productos lleva y con qué pagó', () => {
+            const text = toText(buildTicket(createTicketData({ paymentMethods: ['Efectivo', 'Nequi'] })));
+
+            expect(text).toContain('Productos');
+            expect(text).toMatch(/Productos\s+2/);
+            expect(text).toMatch(/Pag. con: Efectivo \+ Nequi/);
+        });
+
+        it('no muestra "Pagó con" cuando la venta no trae medio de pago (fiada)', () => {
+            const text = toText(buildTicket(createTicketData({ paymentMethods: [] })));
+
+            expect(text).not.toMatch(/Pag. con/);
+        });
+
+        it('muestra el domicilio y la mesa de billar cuando vienen', () => {
+            const text = toText(buildTicket(createTicketData({
                 billiard: { tableName: 'Mesa 3', elapsedMinutes: 90, hourlyRate: 10000, cost: 15000 },
                 deliveryCost: 5000,
             })));
 
-            expect(text).toContain('caja@sultan.com');
-            expect(text).toContain('Cliente: Ana');
-            expect(text).toContain('> sin cebolla');
             expect(text).toContain('Mesa: Mesa 3');
             expect(text).toContain('Tiempo: 90 min ($10.000/h)');
-            expect(text).toContain('Costo Domicilio: $5.000');
+            expect(text).toContain('Subtotal mesa: $15.000');
+            expect(text).toMatch(/Domicilio\s+\$5\.000/);
         });
 
-        it('omite la tabla de productos en una venta de solo tiempo', () => {
+        it('omite los productos en una venta de solo tiempo', () => {
             const text = toText(buildTicket(createTicketData({
                 products: [],
                 billiard: { tableName: 'Mesa 3', elapsedMinutes: 60, hourlyRate: 10000, cost: 10000 },
                 total: 10000,
             })));
 
-            expect(text).not.toContain('Producto');
+            expect(text).not.toContain('Perro');
             expect(text).toContain('Mesa: Mesa 3');
+        });
+
+        it('imprime el total grande dentro de la franja negra', () => {
+            const text = toText(buildTicket(createTicketData()));
+
+            expect(text).toMatch(/TOTAL\s+\$30\.000/);
         });
     });
 
-    describe('tabla de productos', () => {
-        it('usa las columnas del perfil de papel configurado en encabezado y filas', () => {
-            const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns });
-            const tableSpy = jest.spyOn(encoder, 'table');
+    describe('cierre', () => {
+        it('agradece la compra', () => {
+            expect(toText(buildTicket(createTicketData()))).toContain('Gracias por su compra!');
+        });
 
-            buildProductsTableHeader(encoder);
-            buildProductsSection(encoder, createTicketData().products);
+        it('imprime el código de barras de la venta con su número debajo', () => {
+            const data = buildTicket(createTicketData({ saleCode: '6A1F3C9E2B' }));
 
-            expect(tableSpy).toHaveBeenCalledTimes(2);
-            tableSpy.mock.calls.forEach(([columns]) => {
-                expect(columns).toBe(config.printer.paper.productsTable);
-            });
+            // GS k: comando de código de barras
+            expect(containsBytes(data, [GS, 0x6b])).toBe(true);
+            expect(toText(data)).toContain('6A1F3C9E2B');
+            expect(toText(data)).toContain('Venta 6A1F3C9E2B');
+        });
+
+        it('no imprime código de barras si la venta no tiene número', () => {
+            const data = buildTicket(createTicketData({ saleCode: null }));
+
+            expect(containsBytes(data, [GS, 0x6b])).toBe(false);
+        });
+
+        it('cierra con el aviso de Pensil.Pos, la firma de Pensil.Devs y un QR a pensildevs.com', () => {
+            const data = buildTicket(createTicketData());
+            const text = toText(data);
+
+            expect(text).toContain('Pensil.Pos');
+            expect(text).toContain('Hecho por Pensil.Devs');
+            expect(text).toContain('pensildevs.com');
+            expect(text).not.toContain('Pensil Devs');
+            // GS ( k: comando de código QR, con la dirección dentro
+            expect(containsBytes(data, [GS, 0x28, 0x6b])).toBe(true);
+            expect(text).toContain(AD_URL);
+            expect(AD_URL).toBe('https://pensildevs.com');
+        });
+
+        it('corta el papel al final', () => {
+            const data = buildTicket(createTicketData());
+
+            expect(containsBytes(data, [GS, 0x56])).toBe(true);
+            expect(data[0]).toBe(ESC);
         });
     });
 });
@@ -84,14 +214,14 @@ describe('ticket-builder.helper: productos por peso (SPEC-051 CA-17)', () => {
         expect(text).toContain('$12.250');
     });
 
-    it('la fila de un producto por peso no pone cantidad ni precio unitario en sus columnas', () => {
+    it('la línea de detalle de un producto por peso lleva el peso y el precio por kg', () => {
         const encoder = new ReceiptPrinterEncoder({ columns: config.printer.paper.columns });
         const tableSpy = jest.spyOn(encoder, 'table');
 
         buildProductsSection(encoder, [apple]);
 
-        expect(tableSpy).toHaveBeenCalledWith(config.printer.paper.productsTable, [
-            ['Manzana Roja', '', '', '$12.250'],
+        expect(tableSpy).toHaveBeenCalledWith(config.printer.paper.lineTable, [
+            ['  1,250 kg x $9.800/kg', '$12.250'],
         ]);
     });
 });

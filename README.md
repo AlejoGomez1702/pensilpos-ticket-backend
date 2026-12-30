@@ -30,6 +30,10 @@ La impresora debe estar instalada en el sistema operativo con el nombre indicado
 
 Para soportar un nuevo tamaño de papel, agregar un perfil en `src/config/paper-sizes.js` y seleccionarlo con `PAPER_SIZE`.
 
+### Logo del negocio
+
+Si el negocio tiene logo en Pensil.Pos, la web manda su dirección (`establishment_logo`) y el servicio lo descarga, lo pasa a blanco y negro y lo imprime arriba del ticket. Se guarda en memoria, así que solo se descarga la primera vez. Sin internet o si la descarga se demora más de 3 segundos, el ticket sale sin logo.
+
 ### Cajón de dinero
 
 El cajón monedero se conecta a la impresora térmica con su cable RJ11; no hay nada que configurar en este servicio. Se activa en la web, en **Mi negocio → Abrir cajón al cobrar con efectivo**: con eso, al cobrar una venta que incluye efectivo la web llama a `POST /api/printer/open-drawer` y la impresora manda el pulso al cajón. Una impresora sin cajón ignora el pulso.

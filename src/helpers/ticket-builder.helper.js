@@ -1,7 +1,54 @@
 const ReceiptPrinterEncoder = require('@point-of-sale/receipt-printer-encoder');
-const { createCanvas, loadImage } = require('canvas');
-const path = require('path');
+const { createCanvas } = require('canvas');
 const config = require('../config/config');
+
+/** A dónde lleva el QR del aviso de Pensil.Pos al final del ticket. */
+const AD_URL = 'https://pensildevs.com';
+
+/** Pesos como los ve el cliente: `$12.250`. */
+const money = (value) => `$${value.toLocaleString('es-CO')}`;
+
+/**
+ * Gramos como kg con tres decimales, como los muestra la báscula: 1250 → "1,250"
+ * @param {Number} grams - Peso en gramos
+ * @returns {String} kg con coma decimal
+ */
+const formatKilograms = (grams) =>
+    (grams / 1000).toLocaleString('es-CO', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+/**
+ * Centra el texto y lo rellena con espacios hasta `width`: así la franja negra (texto invertido)
+ * ocupa toda la línea y no solo las letras.
+ * @param {String} text
+ * @param {Number} width - caracteres de la línea
+ * @returns {String}
+ */
+const saleBand = (text, width) => {
+    const left = Math.floor((width - text.length) / 2);
+    return ' '.repeat(Math.max(0, left)) + text + ' '.repeat(Math.max(0, width - text.length - left));
+};
+
+/** Línea punteada del ancho del papel. */
+const dashedRule = (encoder) => encoder.line('-'.repeat(config.printer.paper.columns));
+
+/** Una línea con el detalle a la izquierda y el monto a la derecha. */
+const amountLine = (encoder, detail, amount) =>
+    encoder.table(config.printer.paper.lineTable, [[detail, amount]]);
+
+/**
+ * Logo del negocio, centrado arriba (ya viene ajustado a múltiplos de 8 por logo-loader).
+ * @param {Object} encoder - Instancia del encoder
+ * @param {Object|null} logo - Canvas del logo, o null si el negocio no tiene
+ * @returns {Object} encoder actualizado
+ */
+const buildLogoSection = (encoder, logo) => {
+    if (!logo) return encoder;
+
+    return encoder
+        .align('center')
+        .image(logo, logo.width, logo.height, 'atkinson')
+        .newline();
+};
 
 /**
  * Construye la sección del encabezado del establecimiento
@@ -19,18 +66,18 @@ const buildEstablishmentSection = (encoder, establishment) => {
         .size(1, 1)
         .bold(false)
         .line(`NIT: ${establishment.nit}`)
-        .line(`CEL/WhatsApp: ${establishment.phone}`);
-    
-    // Solo agregar email si existe
+        .line(establishment.address)
+        .line(`WhatsApp ${establishment.phone}`);
+
     if (establishment.email) {
         ticketEncoder = ticketEncoder.line(establishment.email);
     }
-    
-    return ticketEncoder.line(establishment.address);
+
+    return ticketEncoder.newline();
 };
 
 /**
- * Construye la sección de metadatos (fecha, usuario, artículos)
+ * Franja negra «DETALLE DE LA VENTA», fecha y hora en una línea, quién atendió y el cliente.
  * @param {Object} encoder - Instancia del encoder
  * @param {Object} metadata - Metadatos del ticket
  * @returns {Object} encoder actualizado
@@ -38,98 +85,55 @@ const buildEstablishmentSection = (encoder, establishment) => {
 const buildMetadataSection = (encoder, metadata) => {
     let ticketEncoder = encoder
         .align('left')
-        .rule()
-        .line(`${metadata.date} - ${metadata.time}`)
-        .line(`Atendido por: ${metadata.waiter}`);
-    
-    // Solo mostrar cliente si existe
+        .invert(true)
+        .bold(true)
+        .line(saleBand('DETALLE DE LA VENTA', config.printer.paper.columns))
+        .bold(false)
+        .invert(false);
+
+    ticketEncoder = amountLine(ticketEncoder, metadata.date, metadata.time);
+
+    if (metadata.waiter) {
+        ticketEncoder = ticketEncoder.line(`Atendió: ${metadata.waiter}`);
+    }
+
     if (metadata.clientName) {
         ticketEncoder = ticketEncoder.line(`Cliente: ${metadata.clientName}`);
     }
 
-    return ticketEncoder.newline();
+    return dashedRule(ticketEncoder);
 };
 
 /**
- * Construye el encabezado de la tabla de productos
- * @param {Object} encoder - Instancia del encoder
- * @returns {Object} encoder actualizado
- */
-const buildProductsTableHeader = (encoder) => {
-    return encoder
-        .align('left')
-        .table(
-            config.printer.paper.productsTable,
-            [
-                [
-                    (encoder) => encoder.bold(true).text('Producto').bold(false),
-                    (encoder) => encoder.bold(true).text('CT').bold(false),
-                    (encoder) => encoder.bold(true).text('Unit').bold(false),
-                    (encoder) => encoder.bold(true).text('Total').bold(false)
-                ],
-                [
-                    (encoder) => encoder.rule(),
-                    (encoder) => encoder.rule(),
-                    (encoder) => encoder.rule(),
-                    (encoder) => encoder.rule()
-                ]
-            ]
-        );
-};
-
-/**
- * Gramos como kg con tres decimales, como los muestra la báscula: 1250 → "1,250"
- * @param {Number} grams - Peso en gramos
- * @returns {String} kg con coma decimal
- */
-const formatKilograms = (grams) =>
-    (grams / 1000).toLocaleString('es-CO', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
-
-/**
- * Construye la sección de productos
+ * Cada producto en dos líneas: el nombre completo (ya no se corta) y debajo cantidad × precio y
+ * el total. Por peso (SPEC-051) la segunda línea lleva el peso y el precio por kg.
  * @param {Object} encoder - Instancia del encoder
  * @param {Array} products - Lista de productos
  * @returns {Object} encoder actualizado
  */
 const buildProductsSection = (encoder, products) => {
-    let ticketEncoder = encoder;
-    
+    let ticketEncoder = encoder.align('left');
+
     products.forEach(product => {
-        // Formatear valores
         const weighed = product.saleUnit === 'WEIGHT';
-        const unitPrice = `$${product.unitPrice.toLocaleString('es-CO')}`;
-        const total = `$${product.total.toLocaleString('es-CO')}`;
+        const detail = weighed
+            ? `  ${formatKilograms(product.quantity)} kg x ${money(product.unitPrice)}/kg`
+            : `  ${product.quantity} x ${money(product.unitPrice)}`;
 
-        // Tabla con información del producto. Por peso (SPEC-051) el peso no cabe en la columna
-        // de cantidad: la fila lleva el total y el detalle va debajo, como en una báscula.
         ticketEncoder = ticketEncoder
-            .table(
-                config.printer.paper.productsTable,
-                [
-                    weighed
-                        ? [ product.name, '', '', total ]
-                        : [ product.name, `x${product.quantity}`, unitPrice, total ]
-                ]
-            );
+            .bold(true)
+            .line(product.name)
+            .bold(false);
+        ticketEncoder = amountLine(ticketEncoder, detail, money(product.total));
 
-        if (weighed) {
-            ticketEncoder = ticketEncoder
-                .font('B')
-                .line(`  ${formatKilograms(product.quantity)} kg x ${unitPrice}/kg`)
-                .font('A');
-        }
-
-        // Solo mostrar nota si existe
         if (product.note) {
             ticketEncoder = ticketEncoder
                 .font('B')
-                .line(`> ${product.note}`)
+                .line(`  > ${product.note}`)
                 .font('A');
         }
-
-        ticketEncoder = ticketEncoder.newline();
     });
-    
+
     return ticketEncoder;
 };
 
@@ -140,72 +144,115 @@ const buildProductsSection = (encoder, products) => {
  * @returns {Object} encoder actualizado
  */
 const buildBilliardSection = (encoder, billiard) => {
-    const formattedCost = `$${billiard.cost.toLocaleString('es-CO')}`;
-
     return encoder
         .align('left')
-        .rule()
         .line(`Mesa: ${billiard.tableName}`)
-        .line(`Tiempo: ${billiard.elapsedMinutes} min ($${billiard.hourlyRate.toLocaleString('es-CO')}/h)`)
+        .line(`Tiempo: ${billiard.elapsedMinutes} min (${money(billiard.hourlyRate)}/h)`)
         .align('right')
-        .line(`Subtotal mesa: ${formattedCost}`)
-        .newline();
+        .line(`Subtotal mesa: ${money(billiard.cost)}`)
+        .align('left');
 };
 
 /**
- * Construye la sección del total
+ * Resumen antes del total: cuántos productos, domicilio y con qué pagó.
  * @param {Object} encoder - Instancia del encoder
- * @param {Number} total - Total de la venta
- * @param {Number} deliveryCost - Costo de domicilio (opcional)
+ * @param {Object} ticketData - Datos del ticket
  * @returns {Object} encoder actualizado
  */
-const buildTotalSection = (encoder, total, deliveryCost = null) => {
-    const formattedTotal = `$${total.toLocaleString('es-CO')}`;
-    
-    let ticketEncoder = encoder
-        .rule()
-        .align('right');
-    
-    // Mostrar costo de domicilio si existe (antes del total)
-    if (deliveryCost) {
-        const formattedDeliveryCost = `$${deliveryCost.toLocaleString('es-CO')}`;
-        ticketEncoder = ticketEncoder
-            .line(`Costo Domicilio: ${formattedDeliveryCost}`)
-            .newline();
+const buildSummarySection = (encoder, { metadata, deliveryCost, paymentMethods }) => {
+    let ticketEncoder = dashedRule(encoder.align('left'));
+
+    if (metadata.totalArticles) {
+        ticketEncoder = amountLine(ticketEncoder, 'Productos', String(metadata.totalArticles));
     }
-    
-    ticketEncoder = ticketEncoder
-        .bold(true)
-        .size(2, 2)
-        .line(`TOTAL: ${formattedTotal}`)
-        .size(1, 1)
-        .bold(false);
-    
+
+    if (deliveryCost) {
+        ticketEncoder = amountLine(ticketEncoder, 'Domicilio', money(deliveryCost));
+    }
+
+    if (paymentMethods?.length) {
+        ticketEncoder = ticketEncoder.line(`Pagó con: ${paymentMethods.join(' + ')}`);
+    }
+
     return ticketEncoder.newline();
 };
 
 /**
- * Construye la sección del footer (agradecimiento y créditos)
+ * El total grande dentro de una franja negra. A doble tamaño caben la mitad de caracteres.
+ * @param {Object} encoder - Instancia del encoder
+ * @param {Number} total - Total de la venta
+ * @returns {Object} encoder actualizado
+ */
+const buildTotalSection = (encoder, total) => {
+    const width = config.printer.paper.columns / 2;
+    const amount = money(total);
+    const label = 'TOTAL';
+    const gap = Math.max(1, width - label.length - amount.length - 2);
+
+    return encoder
+        .align('left')
+        .invert(true)
+        .bold(true)
+        .size(2, 2)
+        .line(` ${label}${' '.repeat(gap)}${amount} `)
+        .size(1, 1)
+        .bold(false)
+        .invert(false)
+        .newline();
+};
+
+/**
+ * Agradecimiento y código de barras con el número corto de la venta.
+ * @param {Object} encoder - Instancia del encoder
+ * @param {String|null} saleCode - Número corto de la venta (últimos 10 caracteres del id)
+ * @returns {Object} encoder actualizado
+ */
+const buildThanksSection = (encoder, saleCode) => {
+    let ticketEncoder = encoder
+        .align('center')
+        .bold(true)
+        .size(1, 2)
+        .line('¡Gracias por su compra!')
+        .size(1, 1)
+        .bold(false);
+
+    if (saleCode) {
+        ticketEncoder = ticketEncoder
+            .newline()
+            .barcode(saleCode, 'code128', { height: 60, width: 2, text: false })
+            .line(`Venta ${saleCode}`);
+    }
+
+    return ticketEncoder.newline();
+};
+
+/**
+ * Aviso de Pensil.Pos en un recuadro y, debajo, el QR que abre pensildevs.com.
+ * (La impresora no pone un QR dentro de un recuadro ni al lado de un texto.)
  * @param {Object} encoder - Instancia del encoder
  * @returns {Object} encoder actualizado
  */
 const buildFooterSection = (encoder) => {
     return encoder
         .align('center')
-        .size(1, 2)
-        .line('¡Gracias por su compra!')
-        .size(1, 1)
-        .newline()
+        .box({ style: 'single', align: 'center', paddingLeft: 1, paddingRight: 1 }, (box) => box
+            .line('¿Tienes un negocio? Vende fácil con')
+            .bold(true)
+            .size(1, 2)
+            .line('Pensil.Pos')
+            .size(1, 1)
+            .bold(false)
+            .line('Hecho por Pensil.Devs')
+            .bold(true)
+            .text('pensildevs.com')
+            .bold(false))
         .align('center')
-        .font('A')
-        .bold(true)
-        .line('Desarrollado por: Pensil Devs | pensildevs.com')
-        .bold(false);
+        .qrcode(AD_URL, { model: 2, size: 5, errorlevel: 'm' });
 };
 
 /**
- * Construye el ticket completo
- * @param {Object} ticketData - Datos del ticket desde req.ticket
+ * Construye el ticket completo (diseño B)
+ * @param {Object} ticketData - Datos del ticket desde req.ticket, más `logo` (canvas o null)
  * @returns {Uint8Array} Datos codificados del ticket
  */
 const buildTicket = (ticketData) => {
@@ -226,20 +273,17 @@ const buildTicket = (ticketData) => {
         // pegado a la izquierda.
         .newline();
 
-    // [1] Imagen (comentada por ahora)
-    // const imagePath = path.join(__dirname, '..', '..', 'assets', 'images', 'sultan-icon.png');
-    // const image = await loadImage(imagePath);
-    // ticketEncoder = ticketEncoder.align('center').image(image, 240, 200);
+    // [1] Logo del negocio (si lo tiene)
+    ticketEncoder = buildLogoSection(ticketEncoder, ticketData.logo);
 
     // [2] Información del establecimiento
     ticketEncoder = buildEstablishmentSection(ticketEncoder, ticketData.establishment);
 
-    // [3] Metadatos (fecha, usuario, artículos)
+    // [3] Franja «DETALLE DE LA VENTA», fecha, quién atendió y cliente
     ticketEncoder = buildMetadataSection(ticketEncoder, ticketData.metadata);
 
     // [4] Productos (opcional, puede ser una venta de solo tiempo)
     if (ticketData.products.length > 0) {
-        ticketEncoder = buildProductsTableHeader(ticketEncoder);
         ticketEncoder = buildProductsSection(ticketEncoder, ticketData.products);
     }
 
@@ -248,23 +292,33 @@ const buildTicket = (ticketData) => {
         ticketEncoder = buildBilliardSection(ticketEncoder, ticketData.billiard);
     }
 
-    // [6] Total
-    ticketEncoder = buildTotalSection(ticketEncoder, ticketData.total, ticketData.deliveryCost);
+    // [6] Resumen: productos, domicilio, medio de pago
+    ticketEncoder = buildSummarySection(ticketEncoder, ticketData);
 
-    // [7] Footer (agradecimiento y créditos)
+    // [7] Total en franja negra
+    ticketEncoder = buildTotalSection(ticketEncoder, ticketData.total);
+
+    // [8] Gracias y código de barras de la venta
+    ticketEncoder = buildThanksSection(ticketEncoder, ticketData.saleCode);
+
+    // [9] Aviso de Pensil.Pos con QR
     ticketEncoder = buildFooterSection(ticketEncoder);
 
-    // [8] Finalizar y codificar
+    // [10] Finalizar y codificar
     return ticketEncoder.cut().encode();
 };
 
 module.exports = {
+    AD_URL,
+    saleBand,
     buildTicket,
+    buildLogoSection,
     buildEstablishmentSection,
     buildMetadataSection,
-    buildProductsTableHeader,
     buildProductsSection,
     buildBilliardSection,
+    buildSummarySection,
     buildTotalSection,
+    buildThanksSection,
     buildFooterSection
 };
